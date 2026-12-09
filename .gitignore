@@ -1,0 +1,10 @@
+# All Rust build caches, target artifacts, local CARGO_HOME, and staged binaries
+.tools/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
