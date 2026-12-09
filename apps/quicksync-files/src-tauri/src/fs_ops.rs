@@ -200,20 +200,73 @@ pub fn rename_item(path: String, new_name: String) -> Result<String, String> {
     Ok(dst.to_string_lossy().to_string())
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct TrashEntry {
+    pub id: String,
+    pub name: String,
+    pub original_parent: String,
+    pub deleted_ms: i64,
+}
+
 #[tauri::command]
 pub fn delete_items(paths: Vec<String>) -> Result<u64, String> {
-    let mut deleted = 0u64;
-    for p in paths {
-        let path = Path::new(&p);
-        let norm = normalize_path(path);
-        if path.is_dir() {
-            fs::remove_dir_all(&norm).map_err(|e| format!("Failed to delete '{p}': {e}"))?;
-        } else if path.exists() {
-            fs::remove_file(&norm).map_err(|e| format!("Failed to delete '{p}': {e}"))?;
-        }
-        deleted += 1;
+    let count = paths.len() as u64;
+    trash::delete_all(&paths).map_err(|e| format!("Failed to move items to Recycle Bin: {e}"))?;
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn list_trash() -> Result<Vec<TrashEntry>, String> {
+    let items = trash::os_limited::list().map_err(|e| format!("Failed to list Recycle Bin: {e}"))?;
+    let mut out: Vec<TrashEntry> = items
+        .into_iter()
+        .map(|it| TrashEntry {
+            id: it.id.to_string_lossy().to_string(),
+            name: it.name.to_string_lossy().to_string(),
+            original_parent: it.original_parent.to_string_lossy().to_string(),
+            deleted_ms: it.time_deleted * 1000,
+        })
+        .collect();
+    out.sort_by(|a, b| b.deleted_ms.cmp(&a.deleted_ms));
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn restore_trash_items(ids: Vec<String>) -> Result<u64, String> {
+    let items = trash::os_limited::list().map_err(|e| e.to_string())?;
+    let matched: Vec<_> = items
+        .into_iter()
+        .filter(|it| ids.contains(&it.id.to_string_lossy().to_string()))
+        .collect();
+    let count = matched.len() as u64;
+    if !matched.is_empty() {
+        trash::os_limited::restore_all(matched).map_err(|e| format!("Failed to restore: {e}"))?;
     }
-    Ok(deleted)
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn purge_trash_items(ids: Vec<String>) -> Result<u64, String> {
+    let items = trash::os_limited::list().map_err(|e| e.to_string())?;
+    let matched: Vec<_> = items
+        .into_iter()
+        .filter(|it| ids.contains(&it.id.to_string_lossy().to_string()))
+        .collect();
+    let count = matched.len() as u64;
+    if !matched.is_empty() {
+        trash::os_limited::purge_all(matched).map_err(|e| format!("Failed to permanently delete: {e}"))?;
+    }
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn empty_trash() -> Result<u64, String> {
+    let items = trash::os_limited::list().map_err(|e| e.to_string())?;
+    let count = items.len() as u64;
+    if !items.is_empty() {
+        trash::os_limited::purge_all(items).map_err(|e| format!("Failed to empty Recycle Bin: {e}"))?;
+    }
+    Ok(count)
 }
 
 #[tauri::command]

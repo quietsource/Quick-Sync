@@ -41,6 +41,7 @@ import {
   FileEntry,
   QuickAccessItem,
   TagStore,
+  TrashEntry,
   TransferJob,
   ViewMode,
 } from "./types";
@@ -123,6 +124,7 @@ export default function App() {
     }
   });
   const [tagStore, setTagStore] = useState<TagStore>({ tags: [], assignments: {} });
+  const [trashEntries, setTrashEntries] = useState<TrashEntry[]>([]);
 
   const togglePinItem = (entry: FileEntry) => {
     setPinnedItems((prev) => {
@@ -213,8 +215,21 @@ export default function App() {
     setTagStore(ts);
   }, []);
 
+  const refreshTrash = useCallback(async () => {
+    try {
+      const list = await invoke<TrashEntry[]>("list_trash");
+      setTrashEntries(list);
+    } catch {
+      setTrashEntries([]);
+    }
+  }, []);
+
   const loadPaneDir = useCallback(
     async (tabId: number, paneIdx: number, path: string) => {
+      if (path === "trash:") {
+        refreshTrash();
+        return;
+      }
       if (!path || path.startsWith("tag:")) {
         setTabs((prev) =>
           prev.map((t) => {
@@ -420,13 +435,49 @@ export default function App() {
     if (!paths.length) return;
     setDialog({
       type: "confirm",
-      title: "Delete Items",
-      message: `Permanently delete ${paths.length} selected item${paths.length > 1 ? "s" : ""}?`,
-      confirmLabel: "Delete",
+      title: "Move to Recycle Bin",
+      message: `Move ${paths.length} selected item${paths.length > 1 ? "s" : ""} to the Recycle Bin?`,
+      confirmLabel: "Move to Recycle Bin",
       danger: true,
       onConfirm: async () => {
         await invoke("delete_items", { paths });
         loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
+        refreshTrash();
+      },
+    });
+  };
+
+  const handleRestoreTrash = async (ids: string[]) => {
+    if (!ids.length) return;
+    await invoke("restore_trash_items", { ids });
+    refreshTrash();
+  };
+
+  const handlePurgeTrash = (ids: string[]) => {
+    if (!ids.length) return;
+    setDialog({
+      type: "confirm",
+      title: "Delete Permanently",
+      message: `Permanently delete ${ids.length} item${ids.length > 1 ? "s" : ""} from the Recycle Bin? This cannot be undone.`,
+      confirmLabel: "Delete Permanently",
+      danger: true,
+      onConfirm: async () => {
+        await invoke("purge_trash_items", { ids });
+        refreshTrash();
+      },
+    });
+  };
+
+  const handleEmptyTrash = () => {
+    setDialog({
+      type: "confirm",
+      title: "Empty Recycle Bin",
+      message: "Permanently delete all items in the Recycle Bin? This cannot be undone.",
+      confirmLabel: "Empty Recycle Bin",
+      danger: true,
+      onConfirm: async () => {
+        await invoke("empty_trash");
+        refreshTrash();
       },
     });
   };
@@ -541,6 +592,7 @@ export default function App() {
   const getTabTitle = (t: TabState) => {
     const p = t.panes[t.activePane]?.path || "";
     if (!p) return "Home";
+    if (p === "trash:") return "Recycle Bin";
     if (p.startsWith("tag:")) {
       const def = tagStore.tags.find((x) => x.id === p.slice(4));
       return `Tag: ${def ? def.name : p.slice(4)}`;
@@ -691,6 +743,10 @@ export default function App() {
           ) : !activePane.path ? (
             <span style={{ fontSize: 12.5, display: "flex", alignItems: "center", gap: 6 }}>
               <Home size={13} color="var(--accent)" /> Home
+            </span>
+          ) : activePane.path === "trash:" ? (
+            <span style={{ fontSize: 12.5, display: "flex", alignItems: "center", gap: 6 }}>
+              <Trash2 size={13} color="#9ca3af" /> Recycle Bin
             </span>
           ) : activePane.path.startsWith("tag:") ? (
             <span style={{ fontSize: 12.5 }}>Tag: {activePane.path.slice(4)}</span>
@@ -864,8 +920,8 @@ export default function App() {
               );
             })}
             <button
-              className="nav-item"
-              onClick={() => invoke("open_recycle_bin")}
+              className={`nav-item ${activePane.path === "trash:" ? "active" : ""}`}
+              onClick={() => navigatePane(activeTab.activePane, "trash:")}
             >
               <Trash2 size={15} color="#9ca3af" />
               <span>Recycle Bin</span>
@@ -913,8 +969,8 @@ export default function App() {
               );
             })}
             <button
-              className="nav-item"
-              onClick={() => invoke("open_recycle_bin")}
+              className={`nav-item ${activePane.path === "trash:" ? "active" : ""}`}
+              onClick={() => navigatePane(activeTab.activePane, "trash:")}
             >
               <Trash2 size={15} color="#9ca3af" />
               <span>Recycle Bin</span>
@@ -961,6 +1017,7 @@ export default function App() {
                 quickAccess={quickAccess}
                 pinnedItems={pinnedItems}
                 tagStore={tagStore}
+                trashEntries={trashEntries}
                 style={style}
                 isDraggingItems={!!dragState}
                 onFocus={() => updateActiveTab((t) => ({ ...t, activePane: idx }))}
@@ -982,6 +1039,9 @@ export default function App() {
                     startQuickSyncTransfer(valid, destDir, true);
                   }
                 }}
+                onRestoreTrash={handleRestoreTrash}
+                onPurgeTrash={handlePurgeTrash}
+                onEmptyTrash={handleEmptyTrash}
               />
             );
           })}

@@ -11,12 +11,15 @@ import {
   Film,
   Music,
   Home,
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
 import {
   DriveInfo,
   FileEntry,
   QuickAccessItem,
   TagStore,
+  TrashEntry,
   ViewMode,
   formatBytes,
   formatDate,
@@ -35,6 +38,7 @@ interface Props {
   quickAccess: QuickAccessItem[];
   pinnedItems: QuickAccessItem[];
   tagStore: TagStore;
+  trashEntries: TrashEntry[];
   style: React.CSSProperties;
   isDraggingItems: boolean;
   onFocus: () => void;
@@ -43,6 +47,9 @@ interface Props {
   onContextMenu: (x: number, y: number, target: FileEntry | null) => void;
   onStartItemDrag: (paths: string[], clientX: number, clientY: number) => void;
   onDropIntoDir: (destDir: string) => void;
+  onRestoreTrash: (ids: string[]) => void;
+  onPurgeTrash: (ids: string[]) => void;
+  onEmptyTrash: () => void;
 }
 
 function QuickAccessIcon({ id, size = 18 }: { id: string; size?: number }) {
@@ -80,6 +87,7 @@ export const FilePane: React.FC<Props> = ({
   quickAccess,
   pinnedItems,
   tagStore,
+  trashEntries,
   style,
   isDraggingItems,
   onFocus,
@@ -88,6 +96,9 @@ export const FilePane: React.FC<Props> = ({
   onContextMenu,
   onStartItemDrag,
   onDropIntoDir,
+  onRestoreTrash,
+  onPurgeTrash,
+  onEmptyTrash,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastClickedIdx = useRef<number>(-1);
@@ -359,6 +370,119 @@ export const FilePane: React.FC<Props> = ({
               </div>
             )}
           </>
+        ) : path === "trash:" ? (
+          <div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+              <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Trash2 size={17} color="#9ca3af" /> Recycle Bin ({trashEntries.length})
+              </h3>
+              <div style={{ display: "flex", gap: 8 }}>
+                {selected.length > 0 && (
+                  <>
+                    <button
+                      className="btn btn-primary"
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 12px", fontSize: 12 }}
+                      onClick={() => onRestoreTrash(selected)}
+                    >
+                      <RotateCcw size={13} /> Restore Selected ({selected.length})
+                    </button>
+                    <button
+                      className="btn"
+                      style={{ padding: "5px 12px", fontSize: 12, color: "#f87171" }}
+                      onClick={() => onPurgeTrash(selected)}
+                    >
+                      Delete Permanently
+                    </button>
+                  </>
+                )}
+                {trashEntries.length > 0 && (
+                  <button
+                    className="btn"
+                    style={{ padding: "5px 12px", fontSize: 12, color: "#f87171" }}
+                    onClick={onEmptyTrash}
+                  >
+                    Empty Recycle Bin
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {trashEntries.length === 0 ? (
+              <div style={{ color: "var(--text-muted)", padding: "32px 0", textAlign: "center" }}>
+                Recycle Bin is empty.
+              </div>
+            ) : (
+              <table className="file-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Original Location</th>
+                    <th style={{ width: 160 }}>Date Deleted</th>
+                    <th style={{ width: 130 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {trashEntries.map((item) => {
+                    const isSel = selected.includes(item.id);
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`file-row ${isSel ? "selected" : ""}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onFocus();
+                          if (e.ctrlKey || e.metaKey) {
+                            onSelect(
+                              selected.includes(item.id)
+                                ? selected.filter((x) => x !== item.id)
+                                : [...selected, item.id]
+                            );
+                          } else {
+                            onSelect([item.id]);
+                          }
+                        }}
+                      >
+                        <td style={{ display: "flex", alignItems: "center", gap: 8, height: "var(--row-height)" }}>
+                          <File size={15} color="#cbd5e1" fill="#47556955" />
+                          <span>{item.name}</span>
+                        </td>
+                        <td style={{ color: "var(--text-secondary)", fontSize: 12 }}>
+                          {item.original_parent}
+                        </td>
+                        <td style={{ color: "var(--text-secondary)", fontSize: 12 }}>
+                          {formatDate(item.deleted_ms)}
+                        </td>
+                        <td>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button
+                              className="btn"
+                              style={{ padding: "2px 8px", fontSize: 11.5 }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRestoreTrash([item.id]);
+                              }}
+                            >
+                              Restore
+                            </button>
+                            <button
+                              className="btn"
+                              style={{ padding: "2px 8px", fontSize: 11.5, color: "#f87171" }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onPurgeTrash([item.id]);
+                              }}
+                            >
+                              Purge
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
         ) : path.startsWith("tag:") ? (
           <div>
             <h3 style={{ marginBottom: 12 }}>Tagged Items</h3>

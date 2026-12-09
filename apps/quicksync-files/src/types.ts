@@ -25,6 +25,13 @@ export interface FileEntry {
   is_hidden: boolean;
 }
 
+export interface TrashEntry {
+  id: string;
+  name: string;
+  original_parent: string;
+  deleted_ms: number;
+}
+
 export interface TagDef {
   id: string;
   name: string;
