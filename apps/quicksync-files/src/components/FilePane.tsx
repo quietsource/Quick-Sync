@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   File,
@@ -36,10 +36,13 @@ interface Props {
   pinnedItems: QuickAccessItem[];
   tagStore: TagStore;
   style: React.CSSProperties;
+  isDraggingItems: boolean;
   onFocus: () => void;
   onNavigate: (nextPath: string) => void;
   onSelect: (paths: string[]) => void;
   onContextMenu: (x: number, y: number, target: FileEntry | null) => void;
+  onStartItemDrag: (paths: string[], clientX: number, clientY: number) => void;
+  onDropIntoDir: (destDir: string) => void;
 }
 
 function QuickAccessIcon({ id, size = 18 }: { id: string; size?: number }) {
@@ -78,11 +81,24 @@ export const FilePane: React.FC<Props> = ({
   pinnedItems,
   tagStore,
   style,
+  isDraggingItems,
   onFocus,
   onNavigate,
   onSelect,
   onContextMenu,
+  onStartItemDrag,
+  onDropIntoDir,
 }) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const lastClickedIdx = useRef<number>(-1);
+  const [dropHoverDir, setDropHoverDir] = useState<string | null>(null);
+  const [rubberband, setRubberband] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+
   const filtered = search.trim()
     ? entries.filter((e) => e.name.toLowerCase().includes(search.toLowerCase()))
     : entries;
@@ -93,11 +109,127 @@ export const FilePane: React.FC<Props> = ({
         .map(([p]) => p)
     : [];
 
+  const handleItemClick = (
+    e: React.MouseEvent,
+    entry: FileEntry,
+    idx: number
+  ) => {
+    e.stopPropagation();
+    onFocus();
+    if (e.shiftKey && lastClickedIdx.current >= 0) {
+      const start = Math.min(lastClickedIdx.current, idx);
+      const end = Math.max(lastClickedIdx.current, idx);
+      const rangePaths = filtered.slice(start, end + 1).map((x) => x.path);
+      onSelect(rangePaths);
+    } else if (e.ctrlKey || e.metaKey) {
+      lastClickedIdx.current = idx;
+      onSelect(
+        selected.includes(entry.path)
+          ? selected.filter((x) => x !== entry.path)
+          : [...selected, entry.path]
+      );
+    } else {
+      lastClickedIdx.current = idx;
+      onSelect([entry.path]);
+    }
+  };
+
+  // Pointer drag-start on an item (threshold 6px so normal clicks & double-clicks work cleanly)
+  const handleItemMouseDown = (e: React.MouseEvent, entry: FileEntry) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const dragPaths = selected.includes(entry.path) ? selected : [entry.path];
+
+    const onMove = (ev: MouseEvent) => {
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 6) {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        onStartItemDrag(dragPaths, ev.clientX, ev.clientY);
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  // Rubber-band marquee selection & left-click empty space to deselect
+  const handleBackgroundMouseDown = (e: React.MouseEvent) => {
+    onFocus();
+    // ONLY left-click clears selection or starts rubberband (never right-click!)
+    if (e.button !== 0) return;
+    if (!path || path.startsWith("tag:")) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let dragged = false;
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!dragged && Math.hypot(dx, dy) < 5) return;
+      dragged = true;
+
+      const x = Math.min(startX, ev.clientX);
+      const y = Math.min(startY, ev.clientY);
+      const w = Math.abs(dx);
+      const h = Math.abs(dy);
+      setRubberband({ x, y, w, h });
+
+      // Intersect with all rendered [data-entry-path] elements in this pane
+      if (scrollRef.current) {
+        const hits: string[] = [];
+        const nodes = scrollRef.current.querySelectorAll<HTMLElement>("[data-entry-path]");
+        nodes.forEach((el) => {
+          const r = el.getBoundingClientRect();
+          const intersects = !(r.right < x || r.left > x + w || r.bottom < y || r.top > y + h);
+          if (intersects) {
+            const p = el.getAttribute("data-entry-path");
+            if (p) hits.push(p);
+          }
+        });
+        onSelect(hits);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      setRubberband(null);
+      if (!dragged) {
+        onSelect([]);
+      }
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   return (
     <div
-      className={`pane-box ${isMultiPane && focused ? "focused-multi" : ""}`}
+      className={`pane-box ${isMultiPane && focused ? "focused-multi" : ""} ${
+        isDraggingItems && dropHoverDir === path && path && !path.startsWith("tag:")
+          ? "drop-target-active"
+          : ""
+      }`}
       style={style}
-      onMouseDown={onFocus}
+      onMouseDown={handleBackgroundMouseDown}
+      onMouseEnter={() => {
+        if (isDraggingItems && path && !path.startsWith("tag:")) setDropHoverDir(path);
+      }}
+      onMouseLeave={() => {
+        if (dropHoverDir === path) setDropHoverDir(null);
+      }}
+      onMouseUp={() => {
+        if (isDraggingItems && path && !path.startsWith("tag:")) {
+          setDropHoverDir(null);
+          onDropIntoDir(path);
+        }
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         onFocus();
@@ -125,7 +257,7 @@ export const FilePane: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="pane-scroll">
+      <div className="pane-scroll" ref={scrollRef}>
         {path === "" ? (
           <>
             <div className="home-section">
@@ -262,7 +394,7 @@ export const FilePane: React.FC<Props> = ({
               </tr>
             </thead>
             <tbody>
-              {filtered.map((entry) => {
+              {filtered.map((entry, idx) => {
                 const isSel = selected.includes(entry.path);
                 const entryTagIds = tagStore.assignments[entry.path] || [];
                 const fileType = entry.is_dir
@@ -270,20 +402,25 @@ export const FilePane: React.FC<Props> = ({
                   : entry.extension
                   ? `${entry.extension.toUpperCase()} File`
                   : "File";
+                const isDropTarget = isDraggingItems && entry.is_dir && dropHoverDir === entry.path;
                 return (
                   <tr
                     key={entry.path}
-                    className={`file-row ${isSel ? "selected" : ""}`}
-                    onClick={(e) => {
-                      onFocus();
-                      if (e.ctrlKey) {
-                        onSelect(
-                          selected.includes(entry.path)
-                            ? selected.filter((x) => x !== entry.path)
-                            : [...selected, entry.path]
-                        );
-                      } else {
-                        onSelect([entry.path]);
+                    data-entry-path={entry.path}
+                    className={`file-row ${isSel ? "selected" : ""} ${isDropTarget ? "drop-target-active" : ""}`}
+                    onMouseDown={(e) => handleItemMouseDown(e, entry)}
+                    onClick={(e) => handleItemClick(e, entry, idx)}
+                    onMouseEnter={() => {
+                      if (isDraggingItems && entry.is_dir) setDropHoverDir(entry.path);
+                    }}
+                    onMouseLeave={() => {
+                      if (dropHoverDir === entry.path) setDropHoverDir(null);
+                    }}
+                    onMouseUp={(e) => {
+                      if (isDraggingItems && entry.is_dir) {
+                        e.stopPropagation();
+                        setDropHoverDir(null);
+                        onDropIntoDir(entry.path);
                       }
                     }}
                     onDoubleClick={() => {
@@ -335,15 +472,28 @@ export const FilePane: React.FC<Props> = ({
           </table>
         ) : (
           <div className="file-grid">
-            {filtered.map((entry) => {
+            {filtered.map((entry, idx) => {
               const isSel = selected.includes(entry.path);
+              const isDropTarget = isDraggingItems && entry.is_dir && dropHoverDir === entry.path;
               return (
                 <div
                   key={entry.path}
-                  className={`grid-card ${isSel ? "selected" : ""}`}
-                  onClick={() => {
-                    onFocus();
-                    onSelect([entry.path]);
+                  data-entry-path={entry.path}
+                  className={`grid-card ${isSel ? "selected" : ""} ${isDropTarget ? "drop-target-active" : ""}`}
+                  onMouseDown={(e) => handleItemMouseDown(e, entry)}
+                  onClick={(e) => handleItemClick(e, entry, idx)}
+                  onMouseEnter={() => {
+                    if (isDraggingItems && entry.is_dir) setDropHoverDir(entry.path);
+                  }}
+                  onMouseLeave={() => {
+                    if (dropHoverDir === entry.path) setDropHoverDir(null);
+                  }}
+                  onMouseUp={(e) => {
+                    if (isDraggingItems && entry.is_dir) {
+                      e.stopPropagation();
+                      setDropHoverDir(null);
+                      onDropIntoDir(entry.path);
+                    }
                   }}
                   onDoubleClick={() => {
                     if (entry.is_dir) onNavigate(entry.path);
@@ -369,6 +519,18 @@ export const FilePane: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {rubberband && (
+        <div
+          className="rubberband-box"
+          style={{
+            left: rubberband.x,
+            top: rubberband.y,
+            width: rubberband.w,
+            height: rubberband.h,
+          }}
+        />
+      )}
     </div>
   );
 };

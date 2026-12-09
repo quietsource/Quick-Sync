@@ -35,6 +35,7 @@ pub fn run() {
             fs_ops::rename_item,
             fs_ops::delete_items,
             fs_ops::open_item,
+            fs_ops::open_recycle_bin,
             fs_ops::open_in_terminal,
             tags::get_tag_store,
             tags::create_tag,

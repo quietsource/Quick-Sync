@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   ArrowLeft,
   ArrowRight,
@@ -30,6 +31,7 @@ import {
   Search,
   Settings,
   Square,
+  Trash2,
   X,
   Zap,
 } from "lucide-react";
@@ -47,6 +49,7 @@ import { ContextMenu } from "./components/ContextMenu";
 import { FolderPickerModal } from "./components/FolderPickerModal";
 import { TransferPanel } from "./components/TransferPanel";
 import { SettingsModal } from "./components/SettingsModal";
+import { DialogConfig, FluentDialog } from "./components/FluentDialog";
 
 type SplitLayout = "single" | "horizontal" | "vertical" | "quad";
 
@@ -162,6 +165,12 @@ export default function App() {
   const [pickerState, setPickerState] = useState<{
     mode: "move" | "copy";
     sources: string[];
+  } | null>(null);
+  const [dialog, setDialog] = useState<DialogConfig | null>(null);
+  const [dragState, setDragState] = useState<{
+    paths: string[];
+    x: number;
+    y: number;
   } | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -371,34 +380,99 @@ export default function App() {
     if (clipboard.mode === "cut") setClipboard(null);
   };
 
-  const handleDelete = async (paths: string[]) => {
+  // Handle external OS drag-and-drop into Quick Sync Files via Tauri native event (zero permission popup!)
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "drop") {
+          const dropped = event.payload.paths;
+          if (dropped.length > 0 && activePane.path && !activePane.path.startsWith("tag:")) {
+            startQuickSyncTransfer(dropped, activePane.path, false);
+          }
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [activePane.path, settings.threads]);
+
+  // Track pointer during in-app drag-and-drop
+  useEffect(() => {
+    if (!dragState) return;
+    const onMove = (e: MouseEvent) => {
+      setDragState((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null));
+    };
+    const onUp = () => setDragState(null);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [!!dragState]);
+
+  const handleDelete = (paths: string[]) => {
     if (!paths.length) return;
-    if (!window.confirm(`Permanently delete ${paths.length} item(s)?`)) return;
-    await invoke("delete_items", { paths });
-    loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
+    setDialog({
+      type: "confirm",
+      title: "Delete Items",
+      message: `Permanently delete ${paths.length} selected item${paths.length > 1 ? "s" : ""}?`,
+      confirmLabel: "Delete",
+      danger: true,
+      onConfirm: async () => {
+        await invoke("delete_items", { paths });
+        loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
+      },
+    });
   };
 
-  const handleRename = async (entry: FileEntry) => {
-    const next = window.prompt("Rename to:", entry.name);
-    if (!next || next === entry.name) return;
-    await invoke("rename_item", { path: entry.path, newName: next });
-    loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
+  const handleRename = (entry: FileEntry) => {
+    setDialog({
+      type: "prompt",
+      title: "Rename",
+      defaultValue: entry.name,
+      confirmLabel: "Rename",
+      onConfirm: async (next) => {
+        if (!next || next === entry.name) return;
+        await invoke("rename_item", { path: entry.path, newName: next });
+        loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
+      },
+    });
   };
 
-  const handleNewFolder = async () => {
+  const handleNewFolder = () => {
     if (!activePane.path || activePane.path.startsWith("tag:")) return;
-    const name = window.prompt("New folder name:", "New Folder");
-    if (!name) return;
-    await invoke("create_folder", { parent: activePane.path, name });
-    loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
+    setDialog({
+      type: "prompt",
+      title: "New Folder",
+      defaultValue: "New Folder",
+      confirmLabel: "Create",
+      onConfirm: async (name) => {
+        if (!name) return;
+        await invoke("create_folder", { parent: activePane.path, name });
+        loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
+      },
+    });
   };
 
-  const handleNewFile = async () => {
+  const handleNewFile = () => {
     if (!activePane.path || activePane.path.startsWith("tag:")) return;
-    const name = window.prompt("New file name:", "New Text Document.txt");
-    if (!name) return;
-    await invoke("create_file", { parent: activePane.path, name });
-    loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
+    setDialog({
+      type: "prompt",
+      title: "New Text File",
+      defaultValue: "New Text Document.txt",
+      confirmLabel: "Create",
+      onConfirm: async (name) => {
+        if (!name) return;
+        await invoke("create_file", { parent: activePane.path, name });
+        loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
+      },
+    });
   };
 
   // Smooth drag-to-resize for Horizontal, Vertical, and Center Cross splitters
@@ -789,6 +863,13 @@ export default function App() {
                 </button>
               );
             })}
+            <button
+              className="nav-item"
+              onClick={() => invoke("open_recycle_bin")}
+            >
+              <Trash2 size={15} color="#9ca3af" />
+              <span>Recycle Bin</span>
+            </button>
           </div>
 
           <div>
@@ -831,6 +912,13 @@ export default function App() {
                 </button>
               );
             })}
+            <button
+              className="nav-item"
+              onClick={() => invoke("open_recycle_bin")}
+            >
+              <Trash2 size={15} color="#9ca3af" />
+              <span>Recycle Bin</span>
+            </button>
           </div>
 
           <div>
@@ -874,6 +962,7 @@ export default function App() {
                 pinnedItems={pinnedItems}
                 tagStore={tagStore}
                 style={style}
+                isDraggingItems={!!dragState}
                 onFocus={() => updateActiveTab((t) => ({ ...t, activePane: idx }))}
                 onNavigate={(next) => navigatePane(idx, next)}
                 onSelect={(paths) =>
@@ -884,6 +973,15 @@ export default function App() {
                   })
                 }
                 onContextMenu={(x, y, target) => setContextMenu({ x, y, target })}
+                onStartItemDrag={(paths, x, y) => setDragState({ paths, x, y })}
+                onDropIntoDir={(destDir) => {
+                  if (!dragState) return;
+                  const valid = dragState.paths.filter((p) => p !== destDir);
+                  setDragState(null);
+                  if (valid.length > 0) {
+                    startQuickSyncTransfer(valid, destDir, true);
+                  }
+                }}
               />
             );
           })}
@@ -1006,6 +1104,22 @@ export default function App() {
           onChange={setSettings}
           onClose={() => setSettingsOpen(false)}
         />
+      )}
+
+      {/* Custom Fluent Confirm / Prompt Dialog (no native Tauri alerts) */}
+      {dialog && <FluentDialog dialog={dialog} onClose={() => setDialog(null)} />}
+
+      {/* Floating Drag Ghost Badge */}
+      {dragState && (
+        <div
+          className="drag-ghost"
+          style={{ left: dragState.x + 14, top: dragState.y + 14 }}
+        >
+          <Folder size={15} color="#f5c242" fill="#f5c242" />
+          <span>
+            Move {dragState.paths.length} item{dragState.paths.length > 1 ? "s" : ""}
+          </span>
+        </div>
       )}
     </div>
   );

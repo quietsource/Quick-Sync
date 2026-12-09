@@ -243,6 +243,29 @@ pub fn open_item(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn open_recycle_bin() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        Command::new("explorer.exe")
+            .arg("shell:RecycleBinFolder")
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let trash = dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Trash")
+            .join("files");
+        Command::new("xdg-open")
+            .arg(trash)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn open_in_terminal(dir: String) -> Result<(), String> {
     #[cfg(windows)]
     {
