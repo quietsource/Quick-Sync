@@ -1,0 +1,30 @@
+[package]
+name = "quicksync-files"
+version = "0.2.0"
+edition = "2021"
+description = "Quick Sync Files — Modern cross-platform file explorer powered by the Quick Sync engine"
+license = "MIT"
+
+[lib]
+name = "quicksync_files_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+anyhow = "1.0"
+dirs = "5.0"
+quicksync-core = { path = "../../../crates/quicksync-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sysinfo = "0.33"
+tauri = { version = "2", features = [] }
+window-vibrancy = "0.5"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"

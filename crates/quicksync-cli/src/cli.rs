@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use quicksync_core::config::{ConflictPolicy as CoreConflictPolicy, EngineConfig};
+use quicksync_core::platform::default_thread_count;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -8,14 +10,14 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     bin_name = "cpc",
     version,
     author,
-    about = "Copy Sync (cpc) — Blazing-fast, concurrent, data-safe file & folder copy, move, and sync engine",
-    long_about = "Copy Sync (cpc) is a cross-platform, multi-threaded file transfer engine written in Rust.\n\
+    about = "Quick Sync (cpc) — Blazing-fast, concurrent, data-safe file & folder copy, move, and sync engine",
+    long_about = "Quick Sync (cpc) is a cross-platform, multi-threaded file transfer engine written in Rust.\n\
 It bypasses single-threaded shell/Explorer bottlenecks using parallel directory scanning,\n\
 concurrent file workers, lock-free chunked large-file I/O, atomic staging, and BLAKE3 verification.",
     after_long_help = "EXAMPLES:\n  \
   cpc copy D:\\Media E:\\Backup\\Media                 Copy a folder concurrently\n  \
   cpc cp -j 16 --verify ./src /mnt/fast/src         Copy with 16 workers + BLAKE3 verify\n  \
-  cpc move D:\\Projects E:\\Archive\\Projects           Move across drives (verified before delete)\n  \
+  cpc move F:\\Dystopia --exclude /.tools G:\\Dystopia Move across drives, leaving .tools behind\n  \
   cpc sync ./photos E:\\photos --delete              Mirror source to destination\n  \
   cpc verify D:\\Media E:\\Backup\\Media               Verify integrity with BLAKE3\n  \
   cpc bench D:\\tmp E:\\tmp                           Benchmark drive-to-drive throughput\n  \
@@ -36,7 +38,7 @@ pub enum Commands {
         after_long_help = "EXAMPLES:\n  \
   cpc copy file.iso E:\\ISOs\\\n  \
   cpc copy D:\\Games E:\\Games --threads 12 --verify\n  \
-  cpc cp ./data /mnt/nvme/data --update --exclude '*.tmp' --exclude 'node_modules/**'\n  \
+  cpc cp ./data /mnt/nvme/data --update --exclude '*.tmp' --exclude node_modules\n  \
   cpc copy ./src ./dst --dry-run\n\n\
 DATA SAFETY:\n  \
   Files are written to temporary staging files (.cpc.tmp.*) and atomically renamed upon completion.\n  \
@@ -49,7 +51,7 @@ DATA SAFETY:\n  \
         visible_alias = "mv",
         after_long_help = "EXAMPLES:\n  \
   cpc move D:\\Video.mkv E:\\Archive\\\n  \
-  cpc mv D:\\OldDrive\\Data E:\\NewDrive\\Data --threads 12\n  \
+  cpc mv F:\\Dystopia --exclude /.tools G:\\Dystopia\n  \
   cpc move ./a ./b --no-verify                      Skip BLAKE3 verify for raw speed\n\n\
 DATA SAFETY:\n  \
   On the same volume, cpc uses an instant atomic rename.\n  \
@@ -98,12 +100,9 @@ NOTE:\n  \
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum ConflictPolicy {
-    /// Overwrite existing destination files
+pub enum ConflictArg {
     Overwrite,
-    /// Skip files that already exist at the destination
     Skip,
-    /// Overwrite only if source is newer or differs in size
     Update,
 }
 
@@ -126,8 +125,8 @@ pub struct TransferCommonArgs {
     pub large_threshold_mib: usize,
 
     /// Conflict resolution policy when destination file already exists
-    #[arg(long = "conflict", value_enum, default_value_t = ConflictPolicy::Overwrite)]
-    pub conflict: ConflictPolicy,
+    #[arg(long = "conflict", value_enum, default_value_t = ConflictArg::Overwrite)]
+    pub conflict: ConflictArg,
 
     /// Shorthand for --conflict skip
     #[arg(long = "skip", conflicts_with_all = ["overwrite", "update"])]
@@ -145,7 +144,7 @@ pub struct TransferCommonArgs {
     #[arg(long = "include", value_name = "GLOB")]
     pub include: Vec<String>,
 
-    /// Exclude files/directories matching these glob patterns (repeatable)
+    /// Exclude files/directories matching these glob patterns (repeatable; leading '/' anchors to root)
     #[arg(long = "exclude", value_name = "GLOB")]
     pub exclude: Vec<String>,
 
@@ -171,16 +170,35 @@ pub struct TransferCommonArgs {
 }
 
 impl TransferCommonArgs {
-    pub fn resolved_conflict_policy(&self) -> ConflictPolicy {
-        if self.skip {
-            ConflictPolicy::Skip
+    pub fn to_engine_config(&self, verify: bool) -> anyhow::Result<EngineConfig> {
+        let conflict = if self.skip {
+            CoreConflictPolicy::Skip
         } else if self.update {
-            ConflictPolicy::Update
+            CoreConflictPolicy::Update
         } else if self.overwrite {
-            ConflictPolicy::Overwrite
+            CoreConflictPolicy::Overwrite
         } else {
-            self.conflict
+            match self.conflict {
+                ConflictArg::Overwrite => CoreConflictPolicy::Overwrite,
+                ConflictArg::Skip => CoreConflictPolicy::Skip,
+                ConflictArg::Update => CoreConflictPolicy::Update,
+            }
+        };
+
+        EngineConfig {
+            threads: self.threads.unwrap_or_else(default_thread_count).max(1),
+            chunk_size: self.chunk_size_mib.max(1) * 1024 * 1024,
+            buffer_size: self.buffer_size_kib.max(16) * 1024,
+            large_file_threshold: (self.large_threshold_mib.max(1) as u64) * 1024 * 1024,
+            conflict,
+            verify,
+            preserve_timestamps: self.preserve_timestamps,
+            retries: self.retries,
+            dry_run: self.dry_run,
+            include: None,
+            exclude: None,
         }
+        .with_filters(&self.include, &self.exclude)
     }
 }
 

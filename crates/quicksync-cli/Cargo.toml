@@ -1,0 +1,22 @@
+[package]
+name = "quicksync-cli"
+version = "0.2.0"
+edition = "2021"
+description = "Quick Sync (cpc) — Blazing-fast, concurrent, data-safe cross-platform file & folder copy, move, and sync CLI"
+license = "MIT"
+
+[[bin]]
+name = "cpc"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive", "wrap_help", "color", "suggestions"] }
+ctrlc = "3.4"
+indicatif = "0.17"
+quicksync-core = { path = "../quicksync-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+tempfile = "3.13"

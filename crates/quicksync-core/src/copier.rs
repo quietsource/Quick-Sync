@@ -4,21 +4,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use serde::Serialize;
 
-use crate::cli::ConflictPolicy;
-use crate::engine::config::EngineConfig;
-use crate::engine::verify::verify_pair_blake3;
-use crate::engine::walker::{collect_transfer_items, TransferItem};
+use crate::config::{ConflictPolicy, EngineConfig};
 use crate::platform::{
     normalize_path, open_read_sequential, open_write_create, read_at_offset, same_volume,
     write_all_at_offset,
 };
-use crate::ui::progress::{format_bytes, format_speed, ProgressUi, TransferCounters};
+use crate::progress::{format_bytes, ProgressObserver, TransferCounters};
+use crate::verify::verify_pair_blake3;
+use crate::walker::{collect_transfer_items, same_dir_name, TransferItem};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -34,6 +33,7 @@ pub struct TransferSummary {
     pub errors: Vec<String>,
     pub elapsed_secs: f64,
     pub avg_mib_per_sec: f64,
+    pub instant_rename: bool,
 }
 
 impl TransferSummary {
@@ -48,14 +48,13 @@ pub fn run_transfer(
     dest: &Path,
     is_move: bool,
     config: &EngineConfig,
+    counters: Arc<TransferCounters>,
+    observer: &dyn ProgressObserver,
     cancel: Arc<AtomicBool>,
 ) -> Result<TransferSummary> {
     let op_name = if is_move { "move" } else { "copy" };
-    let mut ui = ProgressUi::new(
-        config.quiet,
-        &format!("Scanning sources for {op_name}..."),
-    );
-    let counters = ui.counters();
+    let started = Instant::now();
+    observer.on_phase(&format!("Scanning sources for {op_name}..."));
 
     // Fast path for same-volume move when not dry-run and no include/exclude filters
     if is_move
@@ -67,7 +66,7 @@ pub fn run_transfer(
         && config.conflict == ConflictPolicy::Overwrite
     {
         let src = &sources[0];
-        let target = if dest.is_dir() && !(src.is_dir() && crate::engine::walker::same_dir_name(src, dest)) {
+        let target = if dest.is_dir() && !(src.is_dir() && same_dir_name(src, dest)) {
             dest.join(src.file_name().context("Invalid source name")?)
         } else {
             dest.to_path_buf()
@@ -78,13 +77,7 @@ pub fn run_transfer(
             }
         }
         if fs::rename(normalize_path(src), normalize_path(&target)).is_ok() {
-            let elapsed = ui.elapsed().as_secs_f64();
-            ui.finish(&format!(
-                "Moved '{}' → '{}' instantly (same-volume rename) in {:.2}s",
-                src.display(),
-                target.display(),
-                elapsed
-            ));
+            let elapsed = started.elapsed().as_secs_f64();
             return Ok(TransferSummary {
                 operation: op_name.to_string(),
                 dry_run: false,
@@ -96,14 +89,15 @@ pub fn run_transfer(
                 errors: vec![],
                 elapsed_secs: elapsed,
                 avg_mib_per_sec: 0.0,
+                instant_rename: true,
             });
         }
     }
 
-    // 1. Parallel pre-scan pass so total_files & total_bytes are locked in before the bar starts
+    // 1. Parallel pre-scan pass so total_files & total_bytes are locked in before transfer bar starts
     let items = collect_transfer_items(sources, dest, config, &counters, &cancel)?;
 
-    ui.start_transfer_bar(if config.dry_run {
+    observer.on_start_transfer(if config.dry_run {
         "Dry-run"
     } else if is_move {
         "Moving"
@@ -111,7 +105,7 @@ pub fn run_transfer(
         "Copying"
     });
 
-    ui.set_phase(if config.dry_run {
+    observer.on_phase(&if config.dry_run {
         format!(
             "Dry-run: {} files ({}) with {} workers...",
             items.len(),
@@ -164,7 +158,7 @@ pub fn run_transfer(
     // For move: clean up empty source directories only if no errors and not cancelled
     let errs = errors.lock().unwrap().clone();
     if is_move && !config.dry_run && errs.is_empty() && !cancel.load(Ordering::Relaxed) {
-        ui.set_phase("Cleaning up empty source directories...");
+        observer.on_phase("Cleaning up empty source directories...");
         for src in sources {
             if src.is_dir() {
                 remove_empty_dirs_recursive(src);
@@ -172,7 +166,7 @@ pub fn run_transfer(
         }
     }
 
-    let elapsed = ui.elapsed().as_secs_f64();
+    let elapsed = started.elapsed().as_secs_f64();
     let files_done = counters.files_done.load(Ordering::Relaxed);
     let files_skipped = counters.files_skipped.load(Ordering::Relaxed);
     let files_verified = counters.files_verified.load(Ordering::Relaxed);
@@ -182,35 +176,6 @@ pub fn run_transfer(
     } else {
         0.0
     };
-
-    if cancel.load(Ordering::Relaxed) {
-        ui.finish_with_error(&format!(
-            "Cancelled after {:.2}s ({files_done} files, {})",
-            elapsed,
-            format_bytes(bytes_done)
-        ));
-    } else if !errs.is_empty() {
-        ui.finish_with_error(&format!(
-            "Completed with {} error(s) in {:.2}s ({files_done} files, {}, {})",
-            errs.len(),
-            elapsed,
-            format_bytes(bytes_done),
-            format_speed(bytes_done, elapsed)
-        ));
-    } else {
-        let prefix = if config.dry_run { "Dry-run: would transfer" } else { "Done:" };
-        ui.finish(&format!(
-            "{prefix} {files_done} files ({}) in {:.2}s ({}) | skipped: {files_skipped}{}",
-            format_bytes(bytes_done),
-            elapsed,
-            format_speed(bytes_done, elapsed),
-            if files_verified > 0 {
-                format!(" | verified: {files_verified}")
-            } else {
-                String::new()
-            }
-        ));
-    }
 
     Ok(TransferSummary {
         operation: op_name.to_string(),
@@ -223,6 +188,7 @@ pub fn run_transfer(
         errors: errs,
         elapsed_secs: elapsed,
         avg_mib_per_sec: avg_mib_s,
+        instant_rename: false,
     })
 }
 
@@ -234,7 +200,6 @@ pub fn process_item(
     cancel: &AtomicBool,
     buf: &mut [u8],
 ) -> Result<()> {
-    // Conflict policy check
     if should_skip(&item.src, &item.dst, cfg.conflict)? {
         counters.files_skipped.fetch_add(1, Ordering::Relaxed);
         counters.bytes_done.fetch_add(item.size, Ordering::Relaxed);
@@ -247,7 +212,6 @@ pub fn process_item(
         return Ok(());
     }
 
-    // Retry loop for transient I/O errors
     let mut attempt = 0;
     loop {
         match copy_file_atomic(item, cfg, counters, cancel, buf) {
@@ -262,7 +226,6 @@ pub fn process_item(
         }
     }
 
-    // Optional (or mandatory for move) BLAKE3 verification
     if cfg.verify {
         let ok = verify_pair_blake3(&item.src, &item.dst, Some(cancel))
             .context("BLAKE3 verification failed")?;
@@ -273,7 +236,6 @@ pub fn process_item(
         counters.files_verified.fetch_add(1, Ordering::Relaxed);
     }
 
-    // Safe move: delete source only after copy (+ verify) succeeded
     if is_move && !cancel.load(Ordering::Relaxed) {
         fs::remove_file(normalize_path(&item.src))
             .with_context(|| format!("Failed to remove source '{}'", item.src.display()))?;
@@ -305,7 +267,6 @@ fn should_skip(src: &Path, dst: &Path, policy: ConflictPolicy) -> Result<bool> {
     }
 }
 
-/// Copies a single file to a temporary sibling file and atomically renames it to `item.dst`.
 fn copy_file_atomic(
     item: &TransferItem,
     cfg: &EngineConfig,
@@ -325,7 +286,6 @@ fn copy_file_atomic(
         return Err(err);
     }
 
-    // Preserve timestamps before final rename
     if cfg.preserve_timestamps {
         if let Ok(meta) = fs::metadata(normalize_path(&item.src)) {
             let mut times = fs::FileTimes::new();
@@ -341,7 +301,6 @@ fn copy_file_atomic(
         }
     }
 
-    // Atomic rename into final destination (on Windows, remove existing dest first if needed)
     let tmp_norm = normalize_path(&tmp_path);
     let dst_norm = normalize_path(&item.dst);
     if let Err(e) = fs::rename(&tmp_norm, &dst_norm) {

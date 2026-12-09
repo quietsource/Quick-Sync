@@ -2,12 +2,12 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Returns the recommended default concurrency for file transfers.
+/// Returns the dynamic default concurrency (all logical CPU cores on the host machine).
 pub fn default_thread_count() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
-        .clamp(4, 16)
+        .max(1)
 }
 
 /// Normalizes a path for OS-level I/O.
@@ -25,7 +25,6 @@ pub fn normalize_path(path: &Path) -> PathBuf {
             }
         };
 
-        // Clean up any `.` or `..` components lexically before adding `\\?\`
         let cleaned = clean_path(&abs);
         let s = cleaned.to_string_lossy();
         if s.starts_with(r"\\?\") {
@@ -82,7 +81,7 @@ pub fn open_read_sequential(path: &Path) -> io::Result<File> {
     }
 }
 
-/// Opens/creates a file for writing (read+write so positioned writes work cleanly).
+/// Opens/creates a file for writing.
 pub fn open_write_create(path: &Path) -> io::Result<File> {
     let norm = normalize_path(path);
     OpenOptions::new()
@@ -204,7 +203,7 @@ mod tests {
     #[test]
     fn default_threads_in_bounds() {
         let t = default_thread_count();
-        assert!(t >= 4 && t <= 16);
+        assert!(t >= 1);
     }
 
     #[test]

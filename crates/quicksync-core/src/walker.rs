@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Context, Result};
 use jwalk::WalkDir;
 
-use crate::engine::config::EngineConfig;
+use crate::config::EngineConfig;
 use crate::platform::normalize_path;
-use crate::ui::progress::TransferCounters;
+use crate::progress::TransferCounters;
 
 #[derive(Debug, Clone)]
 pub struct TransferItem {
@@ -16,7 +16,6 @@ pub struct TransferItem {
 }
 
 /// Collects all files to be transferred from `sources` to `dest` via parallel pre-scan.
-/// Creates destination directories ahead of time (unless `config.dry_run`).
 pub fn collect_transfer_items(
     sources: &[PathBuf],
     dest: &Path,
@@ -116,7 +115,6 @@ pub fn same_dir_name(src: &Path, dst: &Path) -> bool {
     }
 }
 
-/// Walks a single source directory in parallel using `jwalk` and collects files into `out`.
 pub fn walk_directory_into_vec(
     src_root: &Path,
     dst_root: &Path,
@@ -136,9 +134,8 @@ pub fn walk_directory_into_vec(
         }
         let entry = match entry {
             Ok(e) => e,
-            Err(err) => {
+            Err(_) => {
                 counters.errors.fetch_add(1, Ordering::Relaxed);
-                eprintln!("Warning: failed to read entry during scan: {err}");
                 continue;
             }
         };

@@ -1,187 +1,106 @@
-# Copy Sync (`cpc`)
+# Quick Sync (`cpc`) & Quick Sync Files
 
-**Copy Sync (`cpc`)** is a blazing-fast, concurrent, data-safe file and folder copy, move, and sync CLI engine written in Rust for **Windows** and **Linux**.
+**Quick Sync** is a blazing-fast, concurrent, data-safe file and folder copy, move, and sync engine written in Rust for **Windows** and **Linux**—shipped both as:
 
-It bypasses single-threaded shell/Explorer bottlenecks using parallel directory scanning, concurrent worker pools, lock-free chunked large-file I/O, atomic temporary staging, and parallel **BLAKE3** integrity verification.
-
----
-
-## Features
-
-- **Blazing-Fast Concurrent Engine**
-  - Parallel pre-scan (`jwalk`) locks in exact total file count and byte size before transferring so progress bars climb smoothly from `0% → 100%` with accurate ETA.
-  - **Tiered I/O**: Concurrent worker pool for small/medium files + multi-threaded **chunked parallel I/O** (`seek_read`/`seek_write` on Windows, `read_at`/`write_at` on Linux) for large files (`>= 8 MiB` by default).
-  - Windows `FILE_FLAG_SEQUENTIAL_SCAN` hints and automatic `\\?\` extended-length path handling (no `MAX_PATH` 260-char failures).
-- **Data Safety by Design**
-  - Writes to temporary sibling files (`.cpc.tmp.*`) and atomically renames into place.
-  - Cross-drive `move` **always** flushes and verifies destination integrity with **BLAKE3** before deleting the source file (unless `--no-verify` is explicitly passed).
-  - Same-drive `move` uses instant atomic `rename`.
-  - Graceful `Ctrl+C` cancellation cleans up partial temp files and never deletes unverified sources.
-- **Professional Terminal UI**
-  - Understated animated Braille spinners for scanning, comparing, verifying, cleanup, and benchmarking.
-  - Clean progress bars showing percentage, bytes transferred/total, live throughput (`MiB/s` / `GiB/s`), file count, and ETA.
-  - Respects `NO_COLOR`, non-TTY output, `--quiet`, and `--json` for scripting.
-- **Self-Contained `.tools/` Build Isolation**
-  - All Rust build caches, `CARGO_HOME`, `target` artifacts, and staged binaries stay inside `.tools/` within the project directory.
+1. **Quick Sync Files (`quicksync-files`)** — A modern, frameless Windows 11 Fluent Design cross-platform file explorer powered directly in-process by the Quick Sync engine.
+2. **Quick Sync CLI (`cpc`)** — A fast, scriptable command-line interface with rich progress bars, animated spinners, and BLAKE3 integrity verification.
 
 ---
 
-## Building & Installing to `PATH`
+## Highlights
 
-### Prerequisites
+### Quick Sync Files (Desktop App)
+- **Seamless Windows 11 Acrylic Aesthetic**: Frameless window with native Windows Acrylic blur, flared-corner Chrome/Win11 tabs, pure neutral charcoal dark mode + system theme following, custom accent colors, and sleek 6px scrollbars.
+- **Native Split-Pane Layouts in a Single Tab**: **Single**, **Side-by-Side (Left | Right)**, **Top / Bottom**, and **2×2 Cross Split** with smooth drag-to-resize handles (including center cross-drag) and independent pane navigation.
+- **Everyday Actions Routed Through Quick Sync**: Right-click **Move to...** and **Copy to...** (with an in-app folder picker, BLAKE3 verify, and `--exclude` support), plus **Copy (`Ctrl+C`)**, **Cut (`Ctrl+X`)**, **Paste (`Ctrl+V`)**, **New Folder / New Text File**, **Pin to Home**, and **Colored Tags**.
+- **Native OS Context Menu Integration**: Automatically loads registered Windows shell entries (e.g. *"Open with Code"*, Git Bash, Windows Terminal) and Linux `.desktop` actions right into the context menu.
+- **Reversible Default File Manager Toggle (Windows)**: Route folder opens into Quick Sync Files via `HKCU` (no admin required, 100% reversible).
+- **Dynamic Max-Core Threading**: Automatically scales worker threads to your host CPU's full logical core count.
+
+### Quick Sync Engine & CLI (`cpc`)
+- **Parallel Pre-Scan + Tiered Concurrent I/O**: Fast `jwalk` pre-scan locks in exact totals for smooth `0% → 100%` progress bars; concurrent worker pool for small files + lock-free positioned chunked I/O (`seek_read`/`seek_write` on Windows, `read_at`/`write_at` on Linux) for large files (`>= 8 MiB`).
+- **Data Safety by Design**: Atomic temporary staging (`.cpc.tmp.*`), Windows `\\?\` long-path support (>260 chars), graceful `Ctrl+C` cleanup, and **mandatory BLAKE3 verification before deleting cross-drive `move` sources**.
+- **Self-Contained `.tools/` Build Isolation**: All Rust build caches, `CARGO_HOME`, `target` artifacts, and staged binaries live inside `.tools/`.
+
+---
+
+## Quick Install (Installs Both Quick Sync Files + `cpc` CLI)
+
+### Prerequisites (when building from source)
 - [Rust toolchain](https://rustup.rs/) (`rustc` & `cargo`)
+- [Node.js](https://nodejs.org/) or [Bun](https://bun.sh/)
 
 ### Windows (PowerShell)
 
 ```powershell
-# Build release binary into .tools\bin\cpc.exe
-.\scripts\build.ps1
+# Build & install Quick Sync Files + cpc CLI, add cpc to User PATH,
+# create Start Menu entry, and register in Windows Apps & Features (Publisher: quietsource)
+.\installer\install-windows.ps1
 
-# Build AND install to %LOCALAPPDATA%\cpc\bin and add to User PATH
-.\scripts\build.ps1 -Install
+# Optional: also add a Desktop shortcut
+.\installer\install-windows.ps1 -DesktopShortcut
 ```
 
-Open a new terminal and verify:
+**Uninstall on Windows**: Uninstall from **Windows Settings → Apps → Installed apps**, or run:
 ```powershell
-cpc info
-cpc help
+.\installer\uninstall-windows.ps1
 ```
 
 ### Linux (Bash)
 
 ```bash
-# Make script executable (first time)
-chmod +x ./scripts/build.sh
+chmod +x ./installer/install-linux.sh ./installer/uninstall-linux.sh ./scripts/build.sh
 
-# Build release binary into .tools/bin/cpc
-./scripts/build.sh
-
-# Build AND install to ~/.local/bin/cpc
-./scripts/build.sh --install
+# Build & install Quick Sync Files + cpc CLI to ~/.local/bin,
+# add ~/.local/bin to PATH, and register .desktop app list entry
+./installer/install-linux.sh
 ```
 
-If `~/.local/bin` is not already in your `PATH`, add it to `~/.bashrc` or `~/.zshrc`:
+**Uninstall on Linux**:
 ```bash
-export PATH="$HOME/.local/bin:$PATH"
+~/.local/share/quicksync/uninstall.sh
 ```
 
-Verify:
-```bash
+---
+
+## CLI Usage (`cpc`)
+
+```powershell
+# Copy files or folders concurrently
+cpc copy D:\Media E:\Backup\Media
+cpc cp -j 16 --verify ./src /mnt/fast/src
+
+# Move across drives (BLAKE3 verified before deleting source; leaves .tools behind)
+cpc move F:\Dystopia --exclude /.tools G:\Dystopia
+cpc mv D:\Temp E:\Temp --no-verify
+
+# One-way directory sync (optional --delete mirror mode, --checksum BLAKE3 diff)
+cpc sync D:\Work E:\Backup\Work --delete
+cpc sync ./src ./dst --checksum --dry-run
+
+# Verify integrity between source and destination
+cpc verify F:\Dystopia G:\Dystopia
+cpc check F:\Dystopia G:\Dystopia --quick
+
+# Benchmark drive-to-drive throughput
+cpc bench F:\ G:\ --size-mb 256 --small-files 250
+
+# System info & comprehensive help
 cpc info
 cpc help
+cpc help move
 ```
 
 ---
 
-## Commands & Examples
+## Workspace Layout
 
-### `cpc copy` (alias: `cp`)
-Copy files or directories concurrently:
-```powershell
-# Windows
-cpc copy D:\Media E:\Backup\Media
-cpc cp D:\Games E:\Games -j 16 --verify
-cpc copy F:\Project G:\Project --exclude /.tools --exclude node_modules
-```
-```bash
-# Linux
-cpc copy /mnt/drive1/media /mnt/drive2/media
-cpc cp -j 16 --verify ./data /mnt/nvme/data
-cpc copy ./project /mnt/backup/project --exclude /.tools --exclude '*.tmp'
-```
-
-### `cpc move` (alias: `mv`)
-Move files or directories (instant rename on same volume; BLAKE3-verified copy + safe delete across drives):
-```powershell
-# Windows (auto-creates G:\Dystopia, preserves layout, leaves F:\Dystopia\.tools behind)
-cpc move F:\Dystopia --exclude /.tools G:\Dystopia
-
-# Raw speed without BLAKE3 verification
-cpc mv D:\Temp E:\Temp --no-verify
-```
-```bash
-# Linux
-cpc move /mnt/ssd1/archive --exclude /.tools /mnt/ssd2/archive
-cpc mv /mnt/ssd1/video.mkv /mnt/ssd2/videos/
-```
-
-### `cpc sync`
-One-way high-speed directory synchronization:
-```powershell
-# Windows
-cpc sync D:\Work E:\Backup\Work
-cpc sync D:\Work E:\Backup\Work --delete        # Mirror mode (removes extraneous files in DEST)
-cpc sync D:\Work E:\Backup\Work --checksum      # Compare by BLAKE3 hash instead of size+mtime
-cpc sync D:\Work E:\Backup\Work --delete -n     # Dry-run preview
-```
-```bash
-# Linux
-cpc sync ~/work /mnt/backup/work --delete
-cpc sync ~/work /mnt/backup/work --checksum --verify
-```
-
-### `cpc verify` (alias: `check`)
-Verify integrity between source and destination trees using parallel BLAKE3 hashing:
-```powershell
-cpc verify F:\Dystopia G:\Dystopia
-cpc check F:\Dystopia G:\Dystopia --quick       # Fast size + mtime check
-cpc verify F:\Dystopia G:\Dystopia --json       # Machine-readable JSON report
-```
-
-### `cpc bench`
-Benchmark drive-to-drive or local I/O throughput:
-```powershell
-# Windows
-cpc bench F:\ G:\ --size-mb 256 --small-files 250
-```
-```bash
-# Linux
-cpc bench /mnt/drive1 /mnt/drive2 --size-mb 256 --small-files 250
-```
-
-### `cpc info` & `cpc help`
-```powershell
-cpc info                  # Show system cores, default threads, and binary path
-cpc help                  # Top-level help
-cpc help copy             # Detailed help, flags, and examples for 'copy'
-cpc move --help           # Detailed help for 'move'
-cpc sync -h               # Concise flag summary for 'sync'
-```
-
----
-
-## Common Flags
-
-| Flag | Description |
-| :--- | :--- |
-| `-j, --threads <N>` | Number of concurrent worker threads (auto-detected by default) |
-| `--chunk-size <MIB>` | Chunk size in MiB for parallel large-file I/O (default: `4`) |
-| `--buffer-size <KIB>` | Per-worker I/O buffer size in KiB (default: `1024`) |
-| `--large-threshold <MIB>` | File size threshold for parallel chunked I/O (default: `8`) |
-| `--verify` | Verify every copied/synced file with BLAKE3 |
-| `--no-verify` | (`move` only) Skip BLAKE3 check before deleting cross-drive sources |
-| `--exclude <GLOB>` | Exclude files/folders (repeatable; leading `/` anchors to source root) |
-| `--include <GLOB>` | Only include files matching pattern (repeatable) |
-| `--overwrite` / `--skip` / `-u, --update` | Conflict resolution policy for existing destination files |
-| `-n, --dry-run` | Preview operations without modifying disk |
-| `-q, --quiet` | Suppress progress bars and spinners |
-| `--json` | Output machine-readable JSON summary |
-
----
-
-## Running Tests
-
-```powershell
-# Windows (keeps Cargo caches inside .tools/)
-$env:CARGO_HOME = "$PWD\.tools\cargo"
-$env:CARGO_TARGET_DIR = "$PWD\.tools\target"
-cargo test
-```
-```bash
-# Linux
-CARGO_HOME="$PWD/.tools/cargo" CARGO_TARGET_DIR="$PWD/.tools/target" cargo test
-```
+- `crates/quicksync-core` — Shared concurrent copy/move/sync/verify/bench Rust engine
+- `crates/quicksync-cli` — `cpc` CLI binary
+- `apps/quicksync-files` — Tauri v2 + React/TypeScript **Quick Sync Files** desktop app
+- `installer/` — Cross-platform Windows & Linux installers and uninstallers
+- `scripts/` — `.tools/`-isolated build scripts (`build.ps1`, `build.sh`)
 
 ## License
 
-MIT
+MIT — © `quietsource`

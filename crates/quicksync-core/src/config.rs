@@ -1,8 +1,24 @@
+use std::path::Path;
+
 use anyhow::{Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
+use serde::{Deserialize, Serialize};
 
-use crate::cli::{ConflictPolicy, TransferCommonArgs};
 use crate::platform::default_thread_count;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConflictPolicy {
+    Overwrite,
+    Skip,
+    Update,
+}
+
+impl Default for ConflictPolicy {
+    fn default() -> Self {
+        Self::Overwrite
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -15,40 +31,36 @@ pub struct EngineConfig {
     pub preserve_timestamps: bool,
     pub retries: u32,
     pub dry_run: bool,
-    pub quiet: bool,
-    pub json: bool,
     pub include: Option<GlobSet>,
     pub exclude: Option<GlobSet>,
 }
 
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            threads: default_thread_count(),
+            chunk_size: 4 * 1024 * 1024,
+            buffer_size: 1024 * 1024,
+            large_file_threshold: 8 * 1024 * 1024,
+            conflict: ConflictPolicy::Overwrite,
+            verify: false,
+            preserve_timestamps: true,
+            retries: 3,
+            dry_run: false,
+            include: None,
+            exclude: None,
+        }
+    }
+}
+
 impl EngineConfig {
-    pub fn from_common(common: &TransferCommonArgs, verify: bool) -> Result<Self> {
-        let threads = common.threads.unwrap_or_else(default_thread_count).max(1);
-        let chunk_size = common.chunk_size_mib.max(1) * 1024 * 1024;
-        let buffer_size = common.buffer_size_kib.max(16) * 1024;
-        let large_file_threshold = (common.large_threshold_mib.max(1) as u64) * 1024 * 1024;
-
-        let include = build_globset(&common.include)?;
-        let exclude = build_globset(&common.exclude)?;
-
-        Ok(Self {
-            threads,
-            chunk_size,
-            buffer_size,
-            large_file_threshold,
-            conflict: common.resolved_conflict_policy(),
-            verify,
-            preserve_timestamps: common.preserve_timestamps,
-            retries: common.retries,
-            dry_run: common.dry_run,
-            quiet: common.quiet || common.json,
-            json: common.json,
-            include,
-            exclude,
-        })
+    pub fn with_filters(mut self, include: &[String], exclude: &[String]) -> Result<Self> {
+        self.include = build_globset(include)?;
+        self.exclude = build_globset(exclude)?;
+        Ok(self)
     }
 
-    pub fn matches_filters(&self, rel_path: &std::path::Path) -> bool {
+    pub fn matches_filters(&self, rel_path: &Path) -> bool {
         if let Some(ref ex) = self.exclude {
             if ex.is_match(rel_path) {
                 return false;
@@ -61,7 +73,7 @@ impl EngineConfig {
     }
 }
 
-fn build_globset(patterns: &[String]) -> Result<Option<GlobSet>> {
+pub fn build_globset(patterns: &[String]) -> Result<Option<GlobSet>> {
     if patterns.is_empty() {
         return Ok(None);
     }
@@ -77,19 +89,14 @@ fn build_globset(patterns: &[String]) -> Result<Option<GlobSet>> {
             continue;
         }
 
-        // Always add the normalized pattern itself
         builder.add(
             Glob::new(&cleaned).with_context(|| format!("Invalid glob pattern: '{raw}'"))?,
         );
 
-        // If it doesn't already end with `/**`, also match everything inside it as a directory
         if !cleaned.ends_with("/**") {
-            let dir_glob = format!("{cleaned}/**");
-            builder.add(Glob::new(&dir_glob)?);
+            builder.add(Glob::new(&format!("{cleaned}/**"))?);
         }
 
-        // If not root-anchored (no leading `/`) and not already starting with `**/`,
-        // also match nested occurrences (e.g. `--exclude node_modules` or `--exclude *.tmp`)
         if !anchored && !cleaned.starts_with("**/") {
             builder.add(Glob::new(&format!("**/{cleaned}"))?);
             if !cleaned.ends_with("/**") {

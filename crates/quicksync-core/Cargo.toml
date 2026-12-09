@@ -1,0 +1,23 @@
+[package]
+name = "quicksync-core"
+version = "0.2.0"
+edition = "2021"
+description = "Quick Sync core — concurrent, data-safe cross-platform file & folder copy, move, sync, and verify engine"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0"
+blake3 = { version = "1.5", features = ["rayon"] }
+globset = "0.4"
+jwalk = "0.8"
+rayon = "1.10"
+serde = { version = "1.0", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+tempfile = "3.13"
