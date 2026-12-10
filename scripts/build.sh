@@ -4,11 +4,20 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOLS_DIR="$REPO_ROOT/.tools"
 export CARGO_HOME="$TOOLS_DIR/cargo"
+export RUSTUP_HOME="$TOOLS_DIR/rustup"
 export CARGO_TARGET_DIR="$TOOLS_DIR/target"
+export PATH="$CARGO_HOME/bin:$PATH"
 BIN_DIR="$TOOLS_DIR/bin"
 APP_DIR="$REPO_ROOT/apps/quicksync-files"
 
 mkdir -p "$CARGO_HOME" "$CARGO_TARGET_DIR" "$BIN_DIR"
+
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "Installing Rust toolchain into $TOOLS_DIR..."
+  mkdir -p "$TOOLS_DIR/dl"
+  curl -fsSL https://sh.rustup.rs -o "$TOOLS_DIR/dl/rustup.sh"
+  sh "$TOOLS_DIR/dl/rustup.sh" -y --no-modify-path --profile minimal
+fi
 
 INSTALL=0
 DEBUG_BUILD=0
@@ -39,7 +48,16 @@ echo "Staged CLI: $BIN_DIR/cpc"
 
 if [ "$CLI_ONLY" -eq 0 ]; then
   echo "Building Quick Sync Files frontend..."
-  (cd "$APP_DIR" && (command -v bun >/dev/null && bun run build || npm run build))
+  (
+    cd "$APP_DIR"
+    if command -v bun >/dev/null 2>&1; then
+      [ -d node_modules ] || bun install
+      bun run build
+    else
+      [ -d node_modules ] || npm install
+      npm run build
+    fi
+  )
   echo "Building Quick Sync Files desktop binary..."
   cargo build -p quicksync-files $CARGO_FLAGS
   cp "$CARGO_TARGET_DIR/$PROFILE_DIR/quicksync-files" "$BIN_DIR/quicksync-files"
