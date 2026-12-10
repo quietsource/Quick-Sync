@@ -6,7 +6,8 @@ TOOLS_DIR="$REPO_ROOT/.tools"
 export CARGO_HOME="$TOOLS_DIR/cargo"
 export RUSTUP_HOME="$TOOLS_DIR/rustup"
 export CARGO_TARGET_DIR="$TOOLS_DIR/target"
-export PATH="$CARGO_HOME/bin:$PATH"
+export BUN_INSTALL="$TOOLS_DIR/bun"
+export PATH="$CARGO_HOME/bin:$BUN_INSTALL/bin:$PATH"
 BIN_DIR="$TOOLS_DIR/bin"
 APP_DIR="$REPO_ROOT/apps/quicksync-files"
 
@@ -47,6 +48,10 @@ chmod +x "$BIN_DIR/cpc"
 echo "Staged CLI: $BIN_DIR/cpc"
 
 if [ "$CLI_ONLY" -eq 0 ]; then
+  if ! command -v bun >/dev/null 2>&1 && ! command -v npm >/dev/null 2>&1; then
+    echo "Installing Bun into $BUN_INSTALL..."
+    curl -fsSL https://bun.sh/install | bash
+  fi
   echo "Building Quick Sync Files frontend..."
   (
     cd "$APP_DIR"
