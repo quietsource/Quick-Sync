@@ -1,5 +1,6 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { FileIcon } from "./FileIcon";
 import {
   File,
   Folder,
@@ -103,12 +104,32 @@ export const FilePane: React.FC<Props> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastClickedIdx = useRef<number>(-1);
   const [dropHoverDir, setDropHoverDir] = useState<string | null>(null);
+  const [nativeIcons, setNativeIcons] = useState<Record<string, string>>({});
   const [rubberband, setRubberband] = useState<{
     x: number;
     y: number;
     w: number;
     h: number;
   } | null>(null);
+
+  // Batch-load native Windows app icons for .exe, .lnk, .msi, .ico in this folder
+  useEffect(() => {
+    const iconTargets = entries
+      .filter((e) => !e.is_dir && ["exe", "lnk", "msi", "ico"].includes(e.extension.toLowerCase()))
+      .map((e) => e.path);
+    if (iconTargets.length === 0) return;
+    let cancelled = false;
+    invoke<Record<string, string>>("get_file_icons", { paths: iconTargets })
+      .then((map) => {
+        if (!cancelled && map) {
+          setNativeIcons((prev) => ({ ...prev, ...map }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [entries]);
 
   const filtered = search.trim()
     ? entries.filter((e) => e.name.toLowerCase().includes(search.toLowerCase()))
@@ -560,11 +581,12 @@ export const FilePane: React.FC<Props> = ({
                     }}
                   >
                     <td style={{ display: "flex", alignItems: "center", gap: 9, height: "var(--row-height)" }}>
-                      {entry.is_dir ? (
-                        <Folder size={17} color="#f5c242" fill="#f5c242" strokeWidth={1.5} />
-                      ) : (
-                        <File size={15} color="#cbd5e1" fill="#47556955" />
-                      )}
+                      <FileIcon
+                        isDir={entry.is_dir}
+                        extension={entry.extension}
+                        size={17}
+                        nativeIconUrl={nativeIcons[entry.path]}
+                      />
                       <span>{entry.name}</span>
                     </td>
                     <td style={{ color: "var(--text-secondary)", fontSize: 12 }}>
@@ -631,11 +653,12 @@ export const FilePane: React.FC<Props> = ({
                     onContextMenu(e.clientX, e.clientY, entry);
                   }}
                 >
-                  {entry.is_dir ? (
-                    <Folder size={38} color="#f5c242" fill="#f5c242" strokeWidth={1.4} />
-                  ) : (
-                    <File size={34} color="#cbd5e1" fill="#47556955" />
-                  )}
+                  <FileIcon
+                    isDir={entry.is_dir}
+                    extension={entry.extension}
+                    size={36}
+                    nativeIconUrl={nativeIcons[entry.path]}
+                  />
                   <span className="grid-card-name">{entry.name}</span>
                 </div>
               );

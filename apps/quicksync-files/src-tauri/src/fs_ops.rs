@@ -421,6 +421,70 @@ pub fn create_desktop_shortcut(target_path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub fn get_file_icons(paths: Vec<String>) -> std::collections::HashMap<String, String> {
+    use std::collections::HashMap;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::sync::{Mutex, OnceLock};
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        static ICON_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+        let cache = ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+        let mut result = HashMap::new();
+        let mut missing = Vec::new();
+        {
+            let guard = cache.lock().unwrap();
+            for p in &paths {
+                if let Some(data_url) = guard.get(p) {
+                    result.insert(p.clone(), data_url.clone());
+                } else {
+                    missing.push(p.clone());
+                }
+            }
+        }
+
+        if !missing.is_empty() {
+            // Limit batch size to keep UI ultra-responsive
+            let batch: Vec<String> = missing.into_iter().take(40).collect();
+            let joined = batch
+                .iter()
+                .map(|p| format!("'{}'", p.replace('\'', "''")))
+                .collect::<Vec<_>>()
+                .join(",");
+
+            let ps = format!(
+                "Add-Type -AssemblyName System.Drawing; $out = @{{}}; foreach ($p in @({joined})) {{ try {{ if (Test-Path -LiteralPath $p) {{ $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($p); if ($ic) {{ $bmp = $ic.ToBitmap(); $ms = New-Object System.IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $out[$p] = 'data:image/png;base64,' + [Convert]::ToBase64String($ms.ToArray()); $ms.Dispose(); $bmp.Dispose(); $ic.Dispose() }} }} }} catch {{}} }}; $out | ConvertTo-Json -Compress"
+            );
+
+            if let Ok(output) = Command::new("powershell.exe")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                if output.status.success() {
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    if let Ok(parsed) = serde_json::from_str::<HashMap<String, String>>(stdout.trim()) {
+                        let mut guard = cache.lock().unwrap();
+                        for (k, v) in parsed {
+                            guard.insert(k.clone(), v.clone());
+                            result.insert(k, v);
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = paths;
+        HashMap::new()
+    }
+}
+
+#[tauri::command]
 pub fn open_in_terminal(dir: String) -> Result<(), String> {
     #[cfg(windows)]
     {
