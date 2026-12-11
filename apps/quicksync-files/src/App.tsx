@@ -201,6 +201,10 @@ export default function App() {
         : settings.theme;
     document.documentElement.setAttribute("data-theme", resolvedTheme);
     document.documentElement.setAttribute("data-density", settings.density);
+    document.documentElement.setAttribute(
+      "data-platform",
+      navigator.userAgent.toLowerCase().includes("linux") ? "linux" : "windows"
+    );
     document.documentElement.style.setProperty("--accent", settings.accent);
   }, [settings]);
 

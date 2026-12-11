@@ -51,6 +51,29 @@
   --shadow-flyout: 0 14px 36px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.07);
 }
 
+/* On Linux (WebKitGTK), use solid opaque surfaces instead of Acrylic translucency */
+[data-platform="linux"][data-theme="dark"] {
+  --bg-mica: #141414;
+  --bg-toolbar: #202020;
+  --bg-sidebar: #191919;
+  --bg-surface: #202020;
+  --bg-pane: #191919;
+  --bg-card: #2b2b2b;
+  --bg-card-hover: #363636;
+  --bg-menu: #2c2c2c;
+}
+
+[data-platform="linux"][data-theme="light"] {
+  --bg-mica: #eef0f4;
+  --bg-toolbar: #fafafc;
+  --bg-sidebar: #f4f5f8;
+  --bg-surface: #fafafc;
+  --bg-pane: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f2f2f5;
+  --bg-menu: #ffffff;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
