@@ -19,6 +19,12 @@ pub fn run() {
                     // Pure neutral charcoal Windows 11 Acrylic blur
                     let _ = window_vibrancy::apply_acrylic(&window, Some((20, 20, 20, 175)))
                         .or_else(|_| window_vibrancy::apply_mica(&window, Some(true)));
+                    // Safety fallback: ensure window is always shown even if JS show() is delayed
+                    let w_clone = window.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        let _ = w_clone.show();
+                    });
                 }
             }
             Ok(())

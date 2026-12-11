@@ -110,20 +110,29 @@ function loadSettings(): AppSettings {
   return DEFAULT_SETTINGS;
 }
 
+function loadCached<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore
+  }
+  return fallback;
+}
+
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   const [systemThreads, setSystemThreads] = useState<number>(navigator.hardwareConcurrency || 8);
-  const [drives, setDrives] = useState<DriveInfo[]>([]);
-  const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
-  const [pinnedItems, setPinnedItems] = useState<QuickAccessItem[]>(() => {
-    try {
-      const raw = localStorage.getItem("quicksync_pinned");
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [tagStore, setTagStore] = useState<TagStore>({ tags: [], assignments: {} });
+  const [drives, setDrives] = useState<DriveInfo[]>(() => loadCached("quicksync_drives", []));
+  const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>(() =>
+    loadCached("quicksync_qa", [])
+  );
+  const [pinnedItems, setPinnedItems] = useState<QuickAccessItem[]>(() =>
+    loadCached("quicksync_pinned", [])
+  );
+  const [tagStore, setTagStore] = useState<TagStore>(() =>
+    loadCached("quicksync_tags", { tags: [], assignments: {} })
+  );
   const [trashEntries, setTrashEntries] = useState<TrashEntry[]>([]);
 
   const togglePinItem = (entry: FileEntry) => {
@@ -217,6 +226,13 @@ export default function App() {
     setDrives(d);
     setQuickAccess(qa);
     setTagStore(ts);
+    try {
+      localStorage.setItem("quicksync_drives", JSON.stringify(d));
+      localStorage.setItem("quicksync_qa", JSON.stringify(qa));
+      localStorage.setItem("quicksync_tags", JSON.stringify(ts));
+    } catch {
+      // ignore
+    }
   }, []);
 
   const refreshTrash = useCallback(async () => {
@@ -286,6 +302,13 @@ export default function App() {
   );
 
   useEffect(() => {
+    // Reveal window on first painted frame (zero blank flash!)
+    requestAnimationFrame(() => {
+      const win = getCurrentWindow();
+      win.show().catch(() => {});
+      win.setFocus().catch(() => {});
+    });
+
     refreshSystem();
     invoke<number>("get_system_threads")
       .then((maxThreads) => {
