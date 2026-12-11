@@ -350,6 +350,9 @@ export default function App() {
         activeTab.panes.forEach((p, idx) => {
           if (p.path) loadPaneDir(activeTab.id, idx, p.path);
         });
+        if (job.operation === "trash" || job.operation === "restore" || job.operation === "delete") {
+          refreshTrash();
+        }
         refreshSystem();
       }
     });
@@ -487,8 +490,7 @@ export default function App() {
 
   const handleRestoreTrash = async (ids: string[]) => {
     if (!ids.length) return;
-    await invoke("restore_trash_items", { ids });
-    refreshTrash();
+    await invoke("start_restore_trash", { ids });
   };
 
   const handlePurgeTrash = (ids: string[]) => {
@@ -500,8 +502,7 @@ export default function App() {
       confirmLabel: "Delete Permanently",
       danger: true,
       onConfirm: async () => {
-        await invoke("purge_trash_items", { ids });
-        refreshTrash();
+        await invoke("start_purge_trash", { ids });
       },
     });
   };
@@ -514,8 +515,7 @@ export default function App() {
       confirmLabel: "Empty Recycle Bin",
       danger: true,
       onConfirm: async () => {
-        await invoke("empty_trash");
-        refreshTrash();
+        await invoke("start_empty_trash");
       },
     });
   };

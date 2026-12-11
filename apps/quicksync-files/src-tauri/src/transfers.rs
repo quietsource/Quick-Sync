@@ -724,3 +724,229 @@ fn walk_dir_simple(dir: &std::path::Path) -> Vec<PathBuf> {
     }
     out
 }
+
+/// Empties the OS Recycle Bin / Trash in a background thread with live progress events.
+#[tauri::command]
+pub fn start_empty_trash(
+    app: AppHandle,
+    state: State<'_, TransferManagerState>,
+) -> Result<u64, String> {
+    let job_id = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.cancellations.lock().unwrap().insert(job_id, Arc::clone(&cancel));
+
+    thread::spawn(move || {
+        let _ = app.emit(
+            "transfer-progress",
+            TransferProgressEvent {
+                job_id,
+                operation: "trash".into(),
+                phase: "Scanning Recycle Bin...".into(),
+                total_files: 0,
+                files_done: 0,
+                total_bytes: 0,
+                bytes_done: 0,
+                speed_mib_s: 0.0,
+                done: false,
+                error: None,
+            },
+        );
+
+        let items = match trash::os_limited::list() {
+            Ok(list) => list,
+            Err(e) => {
+                let _ = app.emit(
+                    "transfer-progress",
+                    TransferProgressEvent {
+                        job_id,
+                        operation: "trash".into(),
+                        phase: "Failed to read Recycle Bin".into(),
+                        total_files: 0,
+                        files_done: 0,
+                        total_bytes: 0,
+                        bytes_done: 0,
+                        speed_mib_s: 0.0,
+                        done: true,
+                        error: Some(e.to_string()),
+                    },
+                );
+                return;
+            }
+        };
+
+        let total = items.len() as u64;
+        let mut done = 0u64;
+        let mut errors = Vec::new();
+
+        for item in items {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Err(e) = trash::os_limited::purge_all([item]) {
+                errors.push(e.to_string());
+            }
+            done += 1;
+            if done == total || done % 5 == 0 {
+                let _ = app.emit(
+                    "transfer-progress",
+                    TransferProgressEvent {
+                        job_id,
+                        operation: "trash".into(),
+                        phase: format!("Emptying Recycle Bin ({done}/{total})..."),
+                        total_files: total,
+                        files_done: done,
+                        total_bytes: total,
+                        bytes_done: done,
+                        speed_mib_s: 0.0,
+                        done: false,
+                        error: None,
+                    },
+                );
+            }
+        }
+
+        let _ = app.emit(
+            "transfer-progress",
+            TransferProgressEvent {
+                job_id,
+                operation: "trash".into(),
+                phase: format!("Emptied {done} item(s) from Recycle Bin"),
+                total_files: total,
+                files_done: done,
+                total_bytes: total,
+                bytes_done: done,
+                speed_mib_s: 0.0,
+                done: true,
+                error: if errors.is_empty() {
+                    None
+                } else {
+                    Some(format!("{} item(s) could not be removed", errors.len()))
+                },
+            },
+        );
+    });
+
+    Ok(job_id)
+}
+
+/// Permanently purges selected Recycle Bin items in a background thread with live progress.
+#[tauri::command]
+pub fn start_purge_trash(
+    app: AppHandle,
+    state: State<'_, TransferManagerState>,
+    ids: Vec<String>,
+) -> Result<u64, String> {
+    let job_id = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.cancellations.lock().unwrap().insert(job_id, Arc::clone(&cancel));
+
+    thread::spawn(move || {
+        let matched: Vec<_> = trash::os_limited::list()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|it| ids.contains(&it.id.to_string_lossy().to_string()))
+            .collect();
+        let total = matched.len() as u64;
+        let mut done = 0u64;
+        for item in matched {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let _ = trash::os_limited::purge_all([item]);
+            done += 1;
+            let _ = app.emit(
+                "transfer-progress",
+                TransferProgressEvent {
+                    job_id,
+                    operation: "trash".into(),
+                    phase: format!("Deleting permanently ({done}/{total})..."),
+                    total_files: total,
+                    files_done: done,
+                    total_bytes: total,
+                    bytes_done: done,
+                    speed_mib_s: 0.0,
+                    done: false,
+                    error: None,
+                },
+            );
+        }
+        let _ = app.emit(
+            "transfer-progress",
+            TransferProgressEvent {
+                job_id,
+                operation: "trash".into(),
+                phase: format!("Permanently deleted {done} item(s)"),
+                total_files: total,
+                files_done: done,
+                total_bytes: total,
+                bytes_done: done,
+                speed_mib_s: 0.0,
+                done: true,
+                error: None,
+            },
+        );
+    });
+
+    Ok(job_id)
+}
+
+/// Restores selected Recycle Bin items in a background thread with live progress.
+#[tauri::command]
+pub fn start_restore_trash(
+    app: AppHandle,
+    state: State<'_, TransferManagerState>,
+    ids: Vec<String>,
+) -> Result<u64, String> {
+    let job_id = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.cancellations.lock().unwrap().insert(job_id, Arc::clone(&cancel));
+
+    thread::spawn(move || {
+        let matched: Vec<_> = trash::os_limited::list()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|it| ids.contains(&it.id.to_string_lossy().to_string()))
+            .collect();
+        let total = matched.len() as u64;
+        let mut done = 0u64;
+        for item in matched {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let _ = trash::os_limited::restore_all([item]);
+            done += 1;
+            let _ = app.emit(
+                "transfer-progress",
+                TransferProgressEvent {
+                    job_id,
+                    operation: "restore".into(),
+                    phase: format!("Restoring ({done}/{total})..."),
+                    total_files: total,
+                    files_done: done,
+                    total_bytes: total,
+                    bytes_done: done,
+                    speed_mib_s: 0.0,
+                    done: false,
+                    error: None,
+                },
+            );
+        }
+        let _ = app.emit(
+            "transfer-progress",
+            TransferProgressEvent {
+                job_id,
+                operation: "restore".into(),
+                phase: format!("Restored {done} item(s)"),
+                total_files: total,
+                files_done: done,
+                total_bytes: total,
+                bytes_done: done,
+                speed_mib_s: 0.0,
+                done: true,
+                error: None,
+            },
+        );
+    });
+
+    Ok(job_id)
+}

@@ -64,6 +64,9 @@ pub fn run() {
             transfers::start_delete,
             transfers::start_compress,
             transfers::start_extract,
+            transfers::start_empty_trash,
+            transfers::start_purge_trash,
+            transfers::start_restore_trash,
             transfers::cancel_transfer,
         ])
         .run(tauri::generate_context!())
