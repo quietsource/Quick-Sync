@@ -645,14 +645,23 @@ pub fn start_extract(
                         error: None,
                     },
                 );
-                let status = std::process::Command::new("tar")
-                    .args(["-xf", &archive_path, "-C", &dest_dir])
-                    .status()
-                    .or_else(|_| {
-                        std::process::Command::new("7z")
-                            .args(["x", &archive_path, &format!("-o{dest_dir}"), "-y"])
-                            .status()
-                    })?;
+                let mut tar_cmd = std::process::Command::new("tar");
+                tar_cmd.args(["-xf", &archive_path, "-C", &dest_dir]);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    tar_cmd.creation_flags(0x08000000);
+                }
+                let status = tar_cmd.status().or_else(|_| {
+                    let mut z7 = std::process::Command::new("7z");
+                    z7.args(["x", &archive_path, &format!("-o{dest_dir}"), "-y"]);
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        z7.creation_flags(0x08000000);
+                    }
+                    z7.status()
+                })?;
                 if !status.success() {
                     anyhow::bail!("Extractor exited with status {status}");
                 }

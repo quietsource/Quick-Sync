@@ -28,6 +28,8 @@ pub fn get_shell_context_menu(is_dir: bool, is_background: bool) -> Vec<ShellMen
 pub fn invoke_shell_menu_item(command_template: String, target_path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
         let expanded = command_template
             .replace("%1", &target_path)
             .replace("%V", &target_path)
@@ -35,8 +37,14 @@ pub fn invoke_shell_menu_item(command_template: String, target_path: String) -> 
             .replace("%W", &target_path);
         Command::new("cmd")
             .args(["/C", "start", "", &expanded])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
-            .or_else(|_| Command::new("cmd").args(["/C", &expanded]).spawn())
+            .or_else(|_| {
+                Command::new("cmd")
+                    .args(["/C", &expanded])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+            })
             .map_err(|e| format!("Failed to launch shell action: {e}"))?;
         Ok(())
     }
