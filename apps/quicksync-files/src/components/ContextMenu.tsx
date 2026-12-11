@@ -12,6 +12,8 @@ import {
   FilePlus,
   Pin,
   PinOff,
+  FileArchive,
+  FolderArchive,
   Terminal,
   ExternalLink,
   Tag,
@@ -38,6 +40,9 @@ interface Props {
   onOpenTerminal: () => void;
   onToggleTag: (tagId: string) => void;
   onTogglePin: () => void;
+  onCompress: () => void;
+  onExtractHere: () => void;
+  onExtractToFolder: () => void;
   onNewFolder: () => void;
   onNewFile: () => void;
 }
@@ -62,6 +67,9 @@ export const ContextMenu: React.FC<Props> = ({
   onOpenTerminal,
   onToggleTag,
   onTogglePin,
+  onCompress,
+  onExtractHere,
+  onExtractToFolder,
   onNewFolder,
   onNewFile,
 }) => {
@@ -78,8 +86,10 @@ export const ContextMenu: React.FC<Props> = ({
   }, [target]);
 
   const clampedX = Math.min(x, window.innerWidth - 250);
-  const clampedY = Math.min(y, window.innerHeight - 380);
+  const clampedY = Math.min(y, window.innerHeight - 420);
   const itemTags = target ? tagStore.assignments[target.path] || [] : [];
+  const ARCHIVE_EXTS = ["zip", "7z", "tar", "gz", "tgz", "rar", "bz2", "xz"];
+  const isArchive = !!(target && !target.is_dir && ARCHIVE_EXTS.includes(target.extension.toLowerCase()));
 
   return (
     <div
@@ -133,6 +143,20 @@ export const ContextMenu: React.FC<Props> = ({
             {isPinned ? <PinOff size={14} /> : <Pin size={14} />}
             {isPinned ? "Unpin from Home" : "Pin to Home"}
           </button>
+          <div className="context-sep" />
+          <button className="context-item" onClick={() => { onCompress(); onClose(); }}>
+            <FileArchive size={14} color="#f5c242" /> Compress to ZIP
+          </button>
+          {isArchive && (
+            <>
+              <button className="context-item" onClick={() => { onExtractHere(); onClose(); }}>
+                <FolderArchive size={14} color="var(--accent)" /> Extract Here
+              </button>
+              <button className="context-item" onClick={() => { onExtractToFolder(); onClose(); }}>
+                <FolderArchive size={14} color="var(--accent)" /> Extract to folder...
+              </button>
+            </>
+          )}
           <div className="context-sep" />
           <button className="context-item" onClick={() => setShowTags((s) => !s)}>
             <Tag size={14} /> Tags {itemTags.length > 0 ? `(${itemTags.length})` : ""}

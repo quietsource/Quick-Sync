@@ -431,20 +431,31 @@ export default function App() {
     };
   }, [!!dragState]);
 
-  const handleDelete = (paths: string[]) => {
+  // Move directly to Recycle Bin with live progress indicator (no confirmation popup!)
+  const handleDelete = async (paths: string[]) => {
     if (!paths.length) return;
-    setDialog({
-      type: "confirm",
-      title: "Move to Recycle Bin",
-      message: `Move ${paths.length} selected item${paths.length > 1 ? "s" : ""} to the Recycle Bin?`,
-      confirmLabel: "Move to Recycle Bin",
-      danger: true,
-      onConfirm: async () => {
-        await invoke("delete_items", { paths });
-        loadPaneDir(activeTab.id, activeTab.activePane, activePane.path);
-        refreshTrash();
-      },
-    });
+    await invoke("start_delete", { paths });
+  };
+
+  const handleCompress = async (paths: string[]) => {
+    if (!paths.length || !activePane.path || activePane.path.startsWith("tag:")) return;
+    const first = paths[0];
+    const baseName = first.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") || "archive";
+    const sep = activePane.path.includes("\\") ? "\\" : "/";
+    const destZip = `${activePane.path.replace(/[\\/]+$/, "")}${sep}${baseName}.zip`;
+    await invoke("start_compress", { sources: paths, destZip });
+  };
+
+  const handleExtract = async (archivePath: string, intoSubfolder: boolean) => {
+    if (!activePane.path || activePane.path.startsWith("tag:")) return;
+    const sep = activePane.path.includes("\\") ? "\\" : "/";
+    const baseDir = activePane.path.replace(/[\\/]+$/, "");
+    let destDir = baseDir;
+    if (intoSubfolder) {
+      const folderName = archivePath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") || "extracted";
+      destDir = `${baseDir}${sep}${folderName}`;
+    }
+    await invoke("start_extract", { archivePath, destDir });
   };
 
   const handleRestoreTrash = async (ids: string[]) => {
@@ -1119,6 +1130,9 @@ export default function App() {
             setTagStore(next);
           }}
           onTogglePin={() => contextMenu.target && togglePinItem(contextMenu.target)}
+          onCompress={() => handleCompress(activePane.selected)}
+          onExtractHere={() => contextMenu.target && handleExtract(contextMenu.target.path, false)}
+          onExtractToFolder={() => contextMenu.target && handleExtract(contextMenu.target.path, true)}
           onNewFolder={handleNewFolder}
           onNewFile={handleNewFile}
         />

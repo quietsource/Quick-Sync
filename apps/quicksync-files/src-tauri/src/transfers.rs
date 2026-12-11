@@ -346,3 +346,372 @@ pub fn cancel_transfer(state: State<'_, TransferManagerState>, job_id: u64) {
         flag.store(true, Ordering::SeqCst);
     }
 }
+
+/// Moves items to the OS Recycle Bin / Trash in the background with live progress events.
+#[tauri::command]
+pub fn start_delete(
+    app: AppHandle,
+    state: State<'_, TransferManagerState>,
+    paths: Vec<String>,
+) -> Result<u64, String> {
+    let job_id = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.cancellations.lock().unwrap().insert(job_id, Arc::clone(&cancel));
+
+    thread::spawn(move || {
+        let total = paths.len() as u64;
+        let mut done = 0u64;
+        let mut failed: Vec<String> = Vec::new();
+
+        let _ = app.emit(
+            "transfer-progress",
+            TransferProgressEvent {
+                job_id,
+                operation: "delete".into(),
+                phase: format!("Moving {total} item(s) to Recycle Bin..."),
+                total_files: total,
+                files_done: 0,
+                total_bytes: total,
+                bytes_done: 0,
+                speed_mib_s: 0.0,
+                done: false,
+                error: None,
+            },
+        );
+
+        for p in paths {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Err(e) = trash::delete(&p) {
+                failed.push(format!("{p}: {e}"));
+            }
+            done += 1;
+            let _ = app.emit(
+                "transfer-progress",
+                TransferProgressEvent {
+                    job_id,
+                    operation: "delete".into(),
+                    phase: format!("Moving to Recycle Bin ({done}/{total})..."),
+                    total_files: total,
+                    files_done: done,
+                    total_bytes: total,
+                    bytes_done: done,
+                    speed_mib_s: 0.0,
+                    done: false,
+                    error: None,
+                },
+            );
+        }
+
+        let _ = app.emit(
+            "transfer-progress",
+            TransferProgressEvent {
+                job_id,
+                operation: "delete".into(),
+                phase: if failed.is_empty() {
+                    format!("Moved {done} item(s) to Recycle Bin")
+                } else {
+                    "Some items could not be moved to Recycle Bin".into()
+                },
+                total_files: total,
+                files_done: done,
+                total_bytes: total,
+                bytes_done: done,
+                speed_mib_s: 0.0,
+                done: true,
+                error: if failed.is_empty() {
+                    None
+                } else {
+                    Some(failed.join("; "))
+                },
+            },
+        );
+    });
+
+    Ok(job_id)
+}
+
+/// Compresses selected files/folders into a `.zip` archive with live progress events.
+#[tauri::command]
+pub fn start_compress(
+    app: AppHandle,
+    state: State<'_, TransferManagerState>,
+    sources: Vec<String>,
+    dest_zip: String,
+) -> Result<u64, String> {
+    let job_id = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.cancellations.lock().unwrap().insert(job_id, Arc::clone(&cancel));
+
+    thread::spawn(move || {
+        let res = (|| -> anyhow::Result<(u64, u64)> {
+            use std::fs::File;
+            use std::io::{Read, Write};
+            use zip::write::SimpleFileOptions;
+
+            // Pre-collect all files to compress
+            let mut file_list: Vec<(PathBuf, String, u64)> = Vec::new();
+            let mut total_bytes = 0u64;
+
+            for s in &sources {
+                let src = PathBuf::from(s);
+                if src.is_file() {
+                    let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    let sz = std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
+                    total_bytes += sz;
+                    file_list.push((src, name, sz));
+                } else if src.is_dir() {
+                    let root_name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    for entry in walk_dir_simple(&src) {
+                        if let Ok(rel) = entry.strip_prefix(&src) {
+                            let rel_str = format!(
+                                "{}/{}",
+                                root_name,
+                                rel.to_string_lossy().replace('\\', "/")
+                            );
+                            let sz = std::fs::metadata(&entry).map(|m| m.len()).unwrap_or(0);
+                            total_bytes += sz;
+                            file_list.push((entry, rel_str, sz));
+                        }
+                    }
+                }
+            }
+
+            let total_files = file_list.len() as u64;
+            let zip_file = File::create(&dest_zip)?;
+            let mut zip_writer = zip::ZipWriter::new(zip_file);
+            let options = SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+
+            let mut files_done = 0u64;
+            let mut bytes_done = 0u64;
+            let mut buf = vec![0u8; 256 * 1024];
+            let started = Instant::now();
+
+            for (path, rel_name, _) in file_list {
+                if cancel.load(Ordering::Relaxed) {
+                    anyhow::bail!("Cancelled");
+                }
+                zip_writer.start_file(&rel_name, options)?;
+                let mut f = File::open(&path)?;
+                loop {
+                    let n = f.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    zip_writer.write_all(&buf[..n])?;
+                    bytes_done += n as u64;
+                }
+                files_done += 1;
+                let elapsed = started.elapsed().as_secs_f64().max(0.001);
+                let _ = app.emit(
+                    "transfer-progress",
+                    TransferProgressEvent {
+                        job_id,
+                        operation: "compress".into(),
+                        phase: format!("Compressing ({files_done}/{total_files})..."),
+                        total_files,
+                        files_done,
+                        total_bytes,
+                        bytes_done,
+                        speed_mib_s: (bytes_done as f64 / (1024.0 * 1024.0)) / elapsed,
+                        done: false,
+                        error: None,
+                    },
+                );
+            }
+            zip_writer.finish()?;
+            Ok((files_done, bytes_done))
+        })();
+
+        match res {
+            Ok((files_done, bytes_done)) => {
+                let _ = app.emit(
+                    "transfer-progress",
+                    TransferProgressEvent {
+                        job_id,
+                        operation: "compress".into(),
+                        phase: format!("Compressed {files_done} file(s)"),
+                        total_files: files_done,
+                        files_done,
+                        total_bytes: bytes_done,
+                        bytes_done,
+                        speed_mib_s: 0.0,
+                        done: true,
+                        error: None,
+                    },
+                );
+            }
+            Err(e) => {
+                let _ = app.emit(
+                    "transfer-progress",
+                    TransferProgressEvent {
+                        job_id,
+                        operation: "compress".into(),
+                        phase: "Compression failed".into(),
+                        total_files: 0,
+                        files_done: 0,
+                        total_bytes: 0,
+                        bytes_done: 0,
+                        speed_mib_s: 0.0,
+                        done: true,
+                        error: Some(e.to_string()),
+                    },
+                );
+            }
+        }
+    });
+
+    Ok(job_id)
+}
+
+/// Extracts `.zip` (natively with live progress) or `.7z`/`.tar`/`.tar.gz`/`.rar` (via system tar/7z).
+#[tauri::command]
+pub fn start_extract(
+    app: AppHandle,
+    state: State<'_, TransferManagerState>,
+    archive_path: String,
+    dest_dir: String,
+) -> Result<u64, String> {
+    let job_id = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.cancellations.lock().unwrap().insert(job_id, Arc::clone(&cancel));
+
+    thread::spawn(move || {
+        let lower = archive_path.to_lowercase();
+        let res = (|| -> anyhow::Result<(u64, u64)> {
+            std::fs::create_dir_all(&dest_dir)?;
+            if lower.ends_with(".zip") {
+                let file = std::fs::File::open(&archive_path)?;
+                let mut archive = zip::ZipArchive::new(file)?;
+                let total_files = archive.len() as u64;
+                let mut files_done = 0u64;
+                let mut bytes_done = 0u64;
+                let started = Instant::now();
+
+                for i in 0..archive.len() {
+                    if cancel.load(Ordering::Relaxed) {
+                        anyhow::bail!("Cancelled");
+                    }
+                    let mut entry = archive.by_index(i)?;
+                    let Some(enclosed) = entry.enclosed_name() else {
+                        continue;
+                    };
+                    let out_path = PathBuf::from(&dest_dir).join(enclosed);
+                    if entry.is_dir() {
+                        std::fs::create_dir_all(&out_path)?;
+                    } else {
+                        if let Some(parent) = out_path.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        let mut out_file = std::fs::File::create(&out_path)?;
+                        let copied = std::io::copy(&mut entry, &mut out_file)?;
+                        bytes_done += copied;
+                    }
+                    files_done += 1;
+                    let elapsed = started.elapsed().as_secs_f64().max(0.001);
+                    let _ = app.emit(
+                        "transfer-progress",
+                        TransferProgressEvent {
+                            job_id,
+                            operation: "extract".into(),
+                            phase: format!("Extracting ({files_done}/{total_files})..."),
+                            total_files,
+                            files_done,
+                            total_bytes: bytes_done,
+                            bytes_done,
+                            speed_mib_s: (bytes_done as f64 / (1024.0 * 1024.0)) / elapsed,
+                            done: false,
+                            error: None,
+                        },
+                    );
+                }
+                Ok((files_done, bytes_done))
+            } else {
+                // Fallback to system `tar` (built into Windows 10/11 & Linux) or `7z`
+                let _ = app.emit(
+                    "transfer-progress",
+                    TransferProgressEvent {
+                        job_id,
+                        operation: "extract".into(),
+                        phase: "Extracting archive...".into(),
+                        total_files: 1,
+                        files_done: 0,
+                        total_bytes: 0,
+                        bytes_done: 0,
+                        speed_mib_s: 0.0,
+                        done: false,
+                        error: None,
+                    },
+                );
+                let status = std::process::Command::new("tar")
+                    .args(["-xf", &archive_path, "-C", &dest_dir])
+                    .status()
+                    .or_else(|_| {
+                        std::process::Command::new("7z")
+                            .args(["x", &archive_path, &format!("-o{dest_dir}"), "-y"])
+                            .status()
+                    })?;
+                if !status.success() {
+                    anyhow::bail!("Extractor exited with status {status}");
+                }
+                Ok((1, 0))
+            }
+        })();
+
+        match res {
+            Ok((files_done, bytes_done)) => {
+                let _ = app.emit(
+                    "transfer-progress",
+                    TransferProgressEvent {
+                        job_id,
+                        operation: "extract".into(),
+                        phase: format!("Extracted {files_done} item(s)"),
+                        total_files: files_done,
+                        files_done,
+                        total_bytes: bytes_done,
+                        bytes_done,
+                        speed_mib_s: 0.0,
+                        done: true,
+                        error: None,
+                    },
+                );
+            }
+            Err(e) => {
+                let _ = app.emit(
+                    "transfer-progress",
+                    TransferProgressEvent {
+                        job_id,
+                        operation: "extract".into(),
+                        phase: "Extraction failed".into(),
+                        total_files: 0,
+                        files_done: 0,
+                        total_bytes: 0,
+                        bytes_done: 0,
+                        speed_mib_s: 0.0,
+                        done: true,
+                        error: Some(e.to_string()),
+                    },
+                );
+            }
+        }
+    });
+
+    Ok(job_id)
+}
+
+fn walk_dir_simple(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk_dir_simple(&p));
+            } else if p.is_file() {
+                out.push(p);
+            }
+        }
+    }
+    out
+}

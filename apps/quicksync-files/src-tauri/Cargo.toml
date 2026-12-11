@@ -26,6 +26,7 @@ sysinfo = "0.33"
 tauri = { version = "2", features = [] }
 trash = "5"
 window-vibrancy = "0.5"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
