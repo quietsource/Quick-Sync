@@ -1120,8 +1120,16 @@ export default function App() {
             if (contextMenu.target.is_dir) navigatePane(activeTab.activePane, contextMenu.target.path);
             else invoke("open_item", { path: contextMenu.target.path });
           }}
+          onRunAsAdmin={() => {
+            if (contextMenu.target) invoke("run_as_admin", { path: contextMenu.target.path });
+          }}
           onOpenTerminal={() =>
             invoke("open_in_terminal", {
+              dir: contextMenu.target?.is_dir ? contextMenu.target.path : activePane.path,
+            })
+          }
+          onOpenTerminalAsAdmin={() =>
+            invoke("open_terminal_as_admin", {
               dir: contextMenu.target?.is_dir ? contextMenu.target.path : activePane.path,
             })
           }

@@ -322,6 +322,62 @@ pub fn open_recycle_bin() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn run_as_admin(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let escaped = path.replace('\'', "''");
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &format!("Start-Process -FilePath '{escaped}' -Verb RunAs"),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("pkexec")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_terminal_as_admin(dir: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let escaped = dir.replace('\'', "''");
+        let ps = format!(
+            "if (Get-Command wt -ErrorAction SilentlyContinue) {{ Start-Process wt -ArgumentList '-d', '{escaped}' -Verb RunAs }} else {{ Start-Process powershell -ArgumentList '-NoExit', '-Command', \"Set-Location -LiteralPath '{escaped}'\" -Verb RunAs }}"
+        );
+        Command::new("powershell.exe")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("pkexec")
+            .args(["x-terminal-emulator"])
+            .current_dir(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn open_in_terminal(dir: String) -> Result<(), String> {
     #[cfg(windows)]
     {

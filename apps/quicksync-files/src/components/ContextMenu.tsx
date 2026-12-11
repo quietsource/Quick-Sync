@@ -14,6 +14,7 @@ import {
   PinOff,
   FileArchive,
   FolderArchive,
+  Shield,
   Terminal,
   ExternalLink,
   Tag,
@@ -37,7 +38,9 @@ interface Props {
   onRename: () => void;
   onDelete: () => void;
   onOpen: () => void;
+  onRunAsAdmin: () => void;
   onOpenTerminal: () => void;
+  onOpenTerminalAsAdmin: () => void;
   onToggleTag: (tagId: string) => void;
   onTogglePin: () => void;
   onCompress: () => void;
@@ -64,7 +67,9 @@ export const ContextMenu: React.FC<Props> = ({
   onRename,
   onDelete,
   onOpen,
+  onRunAsAdmin,
   onOpenTerminal,
+  onOpenTerminalAsAdmin,
   onToggleTag,
   onTogglePin,
   onCompress,
@@ -89,7 +94,9 @@ export const ContextMenu: React.FC<Props> = ({
   const clampedY = Math.min(y, window.innerHeight - 420);
   const itemTags = target ? tagStore.assignments[target.path] || [] : [];
   const ARCHIVE_EXTS = ["zip", "7z", "tar", "gz", "tgz", "rar", "bz2", "xz"];
+  const EXEC_EXTS = ["exe", "msi", "bat", "cmd", "ps1", "msc", "com", "lnk", "vbs", "sh", "appimage"];
   const isArchive = !!(target && !target.is_dir && ARCHIVE_EXTS.includes(target.extension.toLowerCase()));
+  const isExecutable = !!(target && !target.is_dir && EXEC_EXTS.includes(target.extension.toLowerCase()));
 
   return (
     <div
@@ -133,6 +140,11 @@ export const ContextMenu: React.FC<Props> = ({
           <button className="context-item" onClick={() => { onOpen(); onClose(); }}>
             <ExternalLink size={14} /> Open
           </button>
+          {isExecutable && (
+            <button className="context-item" onClick={() => { onRunAsAdmin(); onClose(); }}>
+              <Shield size={14} color="#38bdf8" /> Run as administrator
+            </button>
+          )}
           <button className="context-item" onClick={() => { onMoveTo(); onClose(); }}>
             <FolderOutput size={14} color="var(--accent)" /> <strong>Move to...</strong>
           </button>
@@ -202,6 +214,11 @@ export const ContextMenu: React.FC<Props> = ({
       <button className="context-item" onClick={() => { onOpenTerminal(); onClose(); }}>
         <Terminal size={14} /> Open in Terminal
       </button>
+      {(!target || target.is_dir) && (
+        <button className="context-item" onClick={() => { onOpenTerminalAsAdmin(); onClose(); }}>
+          <Shield size={14} color="#38bdf8" /> Open Terminal as Administrator
+        </button>
+      )}
 
       {/* Registered OS Shell Context Menu items (e.g., Open with Code, Git Bash, etc.) */}
       {shellItems.length > 0 && (
