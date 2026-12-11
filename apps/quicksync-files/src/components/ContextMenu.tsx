@@ -12,6 +12,7 @@ import {
   FilePlus,
   Pin,
   PinOff,
+  Link2,
   FileArchive,
   FolderArchive,
   Shield,
@@ -43,6 +44,7 @@ interface Props {
   onOpenTerminalAsAdmin: () => void;
   onToggleTag: (tagId: string) => void;
   onTogglePin: () => void;
+  onCreateShortcut: () => void;
   onCompress: () => void;
   onExtractHere: () => void;
   onExtractToFolder: () => void;
@@ -72,6 +74,7 @@ export const ContextMenu: React.FC<Props> = ({
   onOpenTerminalAsAdmin,
   onToggleTag,
   onTogglePin,
+  onCreateShortcut,
   onCompress,
   onExtractHere,
   onExtractToFolder,
@@ -154,6 +157,9 @@ export const ContextMenu: React.FC<Props> = ({
           <button className="context-item" onClick={() => { onTogglePin(); onClose(); }}>
             {isPinned ? <PinOff size={14} /> : <Pin size={14} />}
             {isPinned ? "Unpin from Home" : "Pin to Home"}
+          </button>
+          <button className="context-item" onClick={() => { onCreateShortcut(); onClose(); }}>
+            <Link2 size={14} /> Create Desktop Shortcut
           </button>
           <div className="context-sep" />
           <button className="context-item" onClick={() => { onCompress(); onClose(); }}>

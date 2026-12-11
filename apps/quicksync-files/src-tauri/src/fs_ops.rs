@@ -378,6 +378,49 @@ pub fn open_terminal_as_admin(dir: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn create_desktop_shortcut(target_path: String) -> Result<String, String> {
+    let target = Path::new(&target_path);
+    let name = target
+        .file_stem()
+        .or_else(|| target.file_name())
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Shortcut".to_string());
+    let desktop = dirs::desktop_dir().ok_or("Could not locate Desktop folder")?;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let lnk_path = desktop.join(format!("{name}.lnk"));
+        let esc_lnk = lnk_path.to_string_lossy().replace('\'', "''");
+        let esc_target = target_path.replace('\'', "''");
+        let esc_dir = target
+            .parent()
+            .map(|p| p.to_string_lossy().replace('\'', "''"))
+            .unwrap_or_default();
+        let ps = format!(
+            "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{esc_lnk}'); $s.TargetPath = '{esc_target}'; if ('{esc_dir}' -ne '') {{ $s.WorkingDirectory = '{esc_dir}' }}; $s.Save()"
+        );
+        let status = Command::new("powershell.exe")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err("Failed to create Desktop shortcut".to_string());
+        }
+        Ok(lnk_path.to_string_lossy().to_string())
+    }
+
+    #[cfg(unix)]
+    {
+        let link_path = desktop.join(&name);
+        std::os::unix::fs::symlink(target, &link_path).map_err(|e| e.to_string())?;
+        Ok(link_path.to_string_lossy().to_string())
+    }
+}
+
+#[tauri::command]
 pub fn open_in_terminal(dir: String) -> Result<(), String> {
     #[cfg(windows)]
     {

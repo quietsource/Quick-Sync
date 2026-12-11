@@ -41,6 +41,7 @@ pub fn run() {
             fs_ops::open_item,
             fs_ops::run_as_admin,
             fs_ops::open_terminal_as_admin,
+            fs_ops::create_desktop_shortcut,
             fs_ops::open_recycle_bin,
             fs_ops::open_in_terminal,
             tags::get_tag_store,

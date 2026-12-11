@@ -1142,6 +1142,10 @@ export default function App() {
             setTagStore(next);
           }}
           onTogglePin={() => contextMenu.target && togglePinItem(contextMenu.target)}
+          onCreateShortcut={() =>
+            contextMenu.target &&
+            invoke("create_desktop_shortcut", { targetPath: contextMenu.target.path })
+          }
           onCompress={() => handleCompress(activePane.selected)}
           onExtractHere={() => contextMenu.target && handleExtract(contextMenu.target.path, false)}
           onExtractToFolder={() => contextMenu.target && handleExtract(contextMenu.target.path, true)}
