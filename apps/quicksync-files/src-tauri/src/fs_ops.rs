@@ -217,7 +217,11 @@ pub fn delete_items(paths: Vec<String>) -> Result<u64, String> {
 
 #[tauri::command]
 pub fn list_trash() -> Result<Vec<TrashEntry>, String> {
-    let items = trash::os_limited::list().map_err(|e| format!("Failed to list Recycle Bin: {e}"))?;
+    // Run on a fresh thread so Windows COM initializes cleanly as STA (avoiding WebView2 apartment conflicts)
+    let items = std::thread::spawn(trash::os_limited::list)
+        .join()
+        .map_err(|_| "Recycle Bin worker thread panicked".to_string())?
+        .map_err(|e| format!("Failed to list Recycle Bin: {e}"))?;
     let mut out: Vec<TrashEntry> = items
         .into_iter()
         .map(|it| TrashEntry {
