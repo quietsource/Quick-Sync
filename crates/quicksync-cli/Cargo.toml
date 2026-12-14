@@ -3,7 +3,7 @@ name = "quicksync-cli"
 version = "0.2.0"
 edition = "2021"
 description = "Quick Sync (cpc) — Blazing-fast, concurrent, data-safe cross-platform file & folder copy, move, and sync CLI"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [[bin]]
 name = "cpc"

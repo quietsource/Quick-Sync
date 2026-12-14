@@ -3,7 +3,7 @@ name = "quicksync-core"
 version = "0.2.0"
 edition = "2021"
 description = "Quick Sync core — concurrent, data-safe cross-platform file & folder copy, move, sync, and verify engine"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [dependencies]
 anyhow = "1.0"

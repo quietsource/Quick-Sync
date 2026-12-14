@@ -3,7 +3,7 @@ name = "quicksync-files"
 version = "0.2.0"
 edition = "2021"
 description = "Quick Sync Files — Modern cross-platform file explorer powered by the Quick Sync engine"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [lib]
 name = "quicksync_files_lib"

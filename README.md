@@ -103,4 +103,4 @@ cpc help move
 
 ## License
 
-MIT — © `quietsource`
+GNU General Public License v3.0 (GPL-3.0) — © `quietsource`. See [LICENSE](LICENSE) for details.
